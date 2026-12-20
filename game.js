@@ -1,0 +1,583 @@
+import {climate} from './weather.js'
+import {weather as wx} from './swell.js'
+import * as T from 'three'
+import {explorer} from './walk.js'
+import {setupFishing} from './fishing.js'
+import {V} from './mesh.js'
+import {buildBoat} from './boat.js'
+import {createWorld,land,obstacles,seaBounds} from './world.js'
+import {seaScene,wake,height} from './ocean.js'
+import {hud,chart,el,toast} from './hud.js'
+
+const renderer=new T.WebGLRenderer({canvas:el('sea'),antialias:true,powerPreference:'high-performance'})
+renderer.shadowMap.enabled=true
+renderer.shadowMap.type=T.PCFSoftShadowMap
+const scene=new T.Scene()
+scene.fog=new T.FogExp2(0xcfeaf5,.00255)
+const camera=new T.PerspectiveCamera(51,1,.16,2100)
+const sun=new T.DirectionalLight(0xffecd2,2.24)
+sun.castShadow=true
+sun.shadow.mapSize.set(2048,2048)
+Object.assign(sun.shadow.camera,{left:-55,right:55,top:55,bottom:-55,near:5,far:280})
+sun.shadow.normalBias=.028
+sun.shadow.bias=-.00017
+const ambient=new T.HemisphereLight(0xd4edff,0xa1bccc,1.83)
+scene.add(sun,sun.target,ambient)
+let evening=false,dusk=0
+function changeLight(){
+  evening=!evening
+  el('light').setAttribute('aria-pressed',String(evening))
+  el('light').setAttribute('aria-label',evening?'Gündüz':'Gün batımı')
+  toast(evening?'Gün batımı':'Gündüz')
+}
+el('light').onclick=changeLight
+const warmSky=new T.Color(0xffad88),warmLight=new T.Color(0xff9046),purple=new T.Color(0xb3acf9)
+function lighting(dt){
+  dusk=damp(dusk,Number(evening),2.1,dt)
+  scene.fog.color.set(0xcfeaf5).lerp(warmSky,dusk)
+  ambient.color.set(0xd4edff).lerp(purple,dusk)
+  ambient.intensity=1.83-1.1*dusk
+  ambient.groundColor.set(0xa1bccc).lerp(purple,dusk)
+  sun.color.set(0xffecd2).lerp(warmLight,dusk)
+  sun.position.copy(sun.target.position).add(V(-70+dusk*88,112-dusk*74,43-132*dusk))
+}
+const environment=createWorld(scene)
+const {boat,animate}=buildBoat()
+scene.add(boat)
+const skySystem=climate(scene,boat,toast)
+const sternLamp = new T.PointLight(0xffb156,0,6,1.3)
+sternLamp.position.set(0,3.98,2.77)
+boat.add(sternLamp)
+const drawSea=seaScene(scene,renderer)
+const foam=wake(scene)
+const spawn={x:-50,z:-29.32,v:0,yaw:Math.PI,rudder:0,turn:0}
+const limit=el('limit')
+const state={...spawn,maxKnots:32}
+try{
+  const saved=Number(localStorage.getItem('pruva.maxKnots'))
+  if(saved>=1&&saved<=500)state.maxKnots=saved
+}catch{}
+limit.value=state.maxKnots
+function saveSpeed(){
+  if(!limit.reportValidity())return false
+  state.maxKnots=limit.valueAsNumber
+  try{localStorage.setItem('pruva.maxKnots',String(state.maxKnots))}catch{}
+  return true
+}
+const keys=new Set()
+const damp=T.MathUtils.damp,clamp=T.MathUtils.clamp
+let mode=1,orbit=0,tilt=0,zoom=1,t=0,paused=false,mapOpen=false,drag=null
+let elapsed=0,lastImpact=-2
+const canvas=el('sea')
+const player=explorer(scene,boat,state,keys,beep,stepSound)
+const fishing=setupFishing(scene,player,keys,beep)
+function refreshMode(){
+  const walking=player.active
+  keys.clear()
+  drag=null
+  fishing.toggle(false)
+  el('hud').classList.toggle('onDeck',walking)
+  el('fishing').hidden=!walking
+  el('bag').hidden=true
+  el('bagButton').setAttribute('aria-expanded','false')
+  el('deck').hidden=false
+  el('returnLabel').textContent=player.interaction()
+  el('cam').hidden=false
+  if(!walking){
+    document.exitPointerLock?.()
+    delete el('hud').dataset.posture
+    delete el('hud').dataset.camera
+    delete el('hud').dataset.surface
+    orbit=tilt=0
+    mode=1
+  }
+  resize()
+  canvas.focus()
+}
+function switchDeck(){
+  if(paused || !player.interaction())return
+  Object.assign(state,{v:0,turn:0,rudder:0})
+  player.use()
+  refreshMode()
+}
+function equip(){
+  if(paused || !player.canFish)return
+  fishing.toggle(!fishing.active)
+  canvas.focus()
+}
+function jump(){
+  if(!paused&&player.active){
+    player.jump()
+  }
+}
+const jumpBtn=el('jump')
+jumpBtn.onpointerdown=e=>{
+  if(paused||e.button!==0)return
+  jumpBtn.setPointerCapture(e.pointerId)
+  jump()
+}
+jumpBtn.onpointerup=()=>player.releaseJump()
+jumpBtn.onpointercancel=()=>player.releaseJump()
+jumpBtn.onclick=e=>{if(!e.detail)jump()}
+el('rod').onclick=equip
+el('recall').onclick=()=>{
+  player.embark()
+  refreshMode()
+  overlay()
+}
+el('deck').onclick=switchDeck
+el('bagButton').onclick=()=>{
+  el('bag').hidden=!el('bag').hidden
+  el('bagButton').setAttribute('aria-expanded',String(!el('bag').hidden))
+}
+el('cancel').onclick=()=>fishing.cancel()
+const cast=el('cast')
+cast.onpointerdown=e=>{
+  if(paused||e.button!==0)return
+  cast.setPointerCapture(e.pointerId)
+  fishing.input(true,state)
+}
+cast.onpointerup=()=>{if(!paused)fishing.input(false,state)}
+cast.onpointercancel=()=>fishing.release()
+cast.onclick=e=>{
+  if(!e.detail&&!paused){
+    fishing.input(true,state)
+    fishing.input(false,state)
+  }
+}
+const cameras=['Takip kamerası','Köprüüstü','Kuş bakışı']
+function resize(){
+  renderer.setPixelRatio(Math.min(devicePixelRatio,1.65,Math.sqrt(3100000/(innerWidth*innerHeight))))
+  renderer.setSize(innerWidth,innerHeight,false)
+  camera.aspect=innerWidth/innerHeight
+  camera.fov=player.active?72:mode===1?65:51
+  camera.near=.065
+  camera.updateProjectionMatrix()
+}
+window.addEventListener('resize',resize)
+resize()
+
+// The bow, midship and stern are tested independently so a glancing impact can slide.
+function collide(){
+  let impact=false
+  for (const station of [-3.55,0,3.66]){
+    const x=state.x+station*Math.sin(state.yaw)
+    const z=state.z-station*Math.cos(state.yaw)
+    function push(dx,dz,radius){
+      const distance=Math.hypot(dx,dz)
+      if(distance>=radius || distance<.0001) return
+      const depth=radius-distance+.03
+      state.x+=depth*dx/distance
+      state.z+=depth*dz/distance
+      impact=true
+    }
+    for(const island of land){
+      const dx=x-island.x,dz=z-island.z
+      if(Math.abs(dx)>island.r*1.25+4 || Math.abs(dz)>island.r*1.25+4) continue
+      push(dx,dz,island.radius(Math.atan2(dx,dz))+2.35)
+    }
+    for(const pier of obstacles){
+      push(x-clamp(x,pier.x-pier.w/2,pier.x+pier.w/2),z-clamp(z,pier.z-pier.d/2,pier.z+pier.d/2),2.25)
+    }
+  }
+  const dx=state.x-seaBounds.x,dz=state.z-seaBounds.z
+  const radius=Math.hypot(dx,dz)
+  if(radius>seaBounds.radius){
+    const factor=(seaBounds.radius-.5)/radius
+    state.x=seaBounds.x+dx*factor
+    state.z=seaBounds.z+dz*factor
+    impact=true
+    if(t-lastImpact>2) toast('Seyir sınırı · Adalara dön')
+  }
+  if(impact){
+    if(t-lastImpact>1 && Math.abs(state.v)>3) bump()
+    state.v*=-.27
+    state.turn*=.5
+    lastImpact=t
+  }
+}
+function step(dt){
+  if(player.active)return
+  const throttle=Number(keys.has('KeyW'))-Number(keys.has('KeyS'))
+  const wheel=Number(keys.has('KeyD'))-Number(keys.has('KeyA'))
+  state.rudder=damp(state.rudder,wheel,3.5,dt)
+  const brake=keys.has('Space')
+  const target=brake ? 0 : throttle>0 ? state.maxKnots/1.94384 : throttle<0 ? -6.1 : 0
+  const rate=brake ? 1.95 : throttle*state.v<0 ? 1.1 : throttle ? .42 : .225
+  state.v=damp(state.v,target,rate,dt)
+  if(!throttle && Math.abs(state.v)<.06) state.v=0
+  const authority=Math.tanh(state.v*.26)*(.69-.013*Math.min(18,Math.abs(state.v)))
+  state.turn=damp(state.turn,state.rudder*authority,2.7,dt)
+  state.yaw+=state.turn*dt
+  const course=state.yaw-state.turn*.43
+  state.x+=Math.sin(course)*state.v*dt
+  state.z-=Math.cos(course)*state.v*dt
+  collide()
+}
+const gaze=V(),position=V()
+let heave=0,trim=0,heel=0
+function pose(dt){
+  const {x,z,yaw,v,turn}=state
+  const sin=Math.sin(yaw),cos=Math.cos(yaw)
+  const bow=height(x+4*sin,z-4*cos,t),stern=height(x-4*sin,z+4*cos,t)
+  const port=height(x-1.7*cos,z-1.7*sin,t),starboard=height(x+1.7*cos,z+1.7*sin,t)
+  const mean=(height(x,z,t)*2+bow+stern+port+starboard)/6
+  heave=damp(heave,mean,9-6.65*wx.gale,dt)
+  trim=damp(trim,clamp((bow-stern)/8,-.27,.27),6.8-4.46*wx.gale,dt)
+  heel=damp(heel,clamp((starboard-port)/3.4,-.31,.31),4.5-2.47*wx.gale,dt)
+  const surface=heave,pitch=trim,roll=heel
+  boat.position.set(x,heave,z)
+  const visualSpeed=Math.min(18,v)
+  boat.rotation.set(pitch+visualSpeed*.0026,-yaw,roll+turn*visualSpeed*.019,'YXZ')
+  animate(t,Math.abs(visualSpeed))
+  if(!drag && Math.abs(v)>.7 && mode!==1) orbit=damp(orbit,0,1.45,dt)
+  const angle=yaw+orbit
+  if(mode===1){
+    position.set(x+sin*2.91,3.84+surface*.81+trim*1.6,z-cos*2.91)
+    gaze.set(position.x+Math.sin(angle)*45,position.y-9.7-tilt*20,position.z-Math.cos(angle)*45)
+  }else{
+    const distance=(mode===0?23+Math.abs(visualSpeed)*.22:39)*zoom*Math.max(1,Math.min(1.62,.86/camera.aspect))
+    const elevation=mode===0?.274+tilt:1.12+tilt*.5
+    const behind=Math.cos(elevation)*distance
+    position.set(x-Math.sin(angle)*behind,2.32+distance*Math.sin(elevation),z+Math.cos(angle)*behind)
+    gaze.set(x+Math.sin(angle)*4,4.43,z-Math.cos(angle)*4)
+    // Shorten the boom when land would hide the vessel.
+    for(let i=1;i<=20;i++){
+      const k=i/20
+      const px=x+(position.x-x)*k,pz=z+(position.z-z)*k
+      const blocked=land.some(a=>Math.abs(px-a.x)<a.r*1.3 && Math.abs(pz-a.z)<a.r*1.3 &&
+        position.y*k<a.h+4 && Math.hypot(px-a.x,pz-a.z)<a.radius(Math.atan2(px-a.x,pz-a.z))*.94)
+      if(blocked){
+        const scale=Math.max(.18,k-.08)
+        position.set(x+(position.x-x)*scale,Math.max(11,position.y),z+(position.z-z)*scale)
+        break
+      }
+    }
+  }
+  camera.position.copy(position)
+  camera.lookAt(gaze)
+  if(player.active){
+    player.update(dt,t,camera,false,fishing.active)
+    fishing.update(dt,t,state,camera)
+    el('rod').hidden=!player.canFish
+    el('jump').hidden=el('hud').dataset.location==='tower'
+  }
+  const focus=player.active?camera.position:boat.position
+  sun.target.position.copy(focus)
+  lighting(dt)
+  sternLamp.intensity=6*Math.max(dusk,wx.mist,wx.gale)
+}
+
+let audio,engine,wind,master,motor,waterNoise,seaFilter
+function toggleSound(){
+  if(!audio){
+    audio=new AudioContext()
+    master=audio.createGain()
+    master.gain.value=.31
+    master.connect(audio.destination)
+    engine=audio.createOscillator()
+    engine.type='triangle'
+    motor=audio.createGain()
+    engine.connect(motor).connect(master)
+    engine.start()
+    waterNoise=audio.createBuffer(1,3*audio.sampleRate,audio.sampleRate)
+    const samples=waterNoise.getChannelData(0)
+    for(let i=0;i<samples.length;i++)samples[i]=Math.random()*2-1
+    const source=audio.createBufferSource()
+    source.buffer=waterNoise
+    source.loop=true
+    const filter=seaFilter=audio.createBiquadFilter()
+    filter.type='lowpass'
+    filter.frequency.value=1150
+    wind=audio.createGain()
+    source.connect(filter).connect(wind).connect(master)
+    source.start()
+  }
+  const on=el('audio').getAttribute('aria-pressed')!=='true'
+  el('audio').setAttribute('aria-pressed',String(on))
+  el('audio').setAttribute('aria-label',on?'Sesi kapat':'Sesi aç')
+  el('sound').setAttribute('d',on?'M16 8q4 4 0 8M19 5q7 7 0 14':'m16 10 5 5m0-5-5 5')
+  if(on)audio.resume()
+  else audio.suspend()
+}
+function beep(start,end,duration,delay=0){
+  if(!audio || audio.state!=='running')return
+  const note=audio.createOscillator(),gain=audio.createGain()
+  const at=audio.currentTime+delay
+  note.frequency.setValueAtTime(start,at)
+  note.frequency.exponentialRampToValueAtTime(end,at+duration)
+  gain.gain.setValueAtTime(.21,at)
+  gain.gain.exponentialRampToValueAtTime(.001,at+duration)
+  note.connect(gain).connect(master)
+  note.start(at)
+  note.stop(at+duration)
+}
+function stepSound(kind,intensity=1){
+  if(!audio || audio.state!=='running')return
+  const at=audio.currentTime
+  const v=Math.min(1,Math.max(.18,intensity))
+  const vary=.92+Math.random()*.16
+  function tone(f0,f1,dur,vol,type='sine',delay=0){
+    const osc=audio.createOscillator(),gain=audio.createGain()
+    osc.type=type
+    osc.frequency.setValueAtTime(f0*vary,at+delay)
+    osc.frequency.exponentialRampToValueAtTime(Math.max(20,f1*vary),at+delay+dur)
+    gain.gain.setValueAtTime(vol*v,at+delay)
+    gain.gain.exponentialRampToValueAtTime(.0008,at+delay+dur)
+    osc.connect(gain).connect(master)
+    osc.start(at+delay)
+    osc.stop(at+delay+dur+.01)
+  }
+  function burst(freq,q,dur,vol,delay=0){
+    if(!waterNoise)return
+    const src=audio.createBufferSource(),flt=audio.createBiquadFilter(),gain=audio.createGain()
+    src.buffer=waterNoise
+    flt.type='bandpass'
+    flt.frequency.setValueAtTime(freq*vary,at+delay)
+    flt.Q.value=q
+    gain.gain.setValueAtTime(vol*v,at+delay)
+    gain.gain.exponentialRampToValueAtTime(.0008,at+delay+dur)
+    src.connect(flt).connect(gain).connect(master)
+    src.start(at+delay,Math.random()*2,dur+.02)
+  }
+  if(kind==='thunder'){
+    burst(132,.8,2.6,1.65);burst(480,.67,.53,.6)
+    tone(74,26,2.95,.44);burst(85,.65,2.3,1.23,.42)
+    return
+  }
+  if(kind==='wave'){
+    burst(570,.46,1.4,.85);burst(1950,.56,.87,.36,.12)
+    return
+  }
+  if(kind==='wood'){
+    tone(112,48,.062,.16,'triangle')
+    burst(880,1.4,.032,.07)
+  }else if(kind==='stone'){
+    tone(185,78,.044,.12,'triangle')
+    burst(1950,2.2,.024,.08)
+  }else if(kind==='sand'){
+    tone(74,38,.055,.07,'sine')
+    burst(1150,.9,.072,.11)
+  }else if(kind==='grass'){
+    tone(82,42,.052,.07,'sine')
+    burst(1650,1.2,.058,.085)
+  }else if(kind==='wade'){
+    tone(220,120,.085,.09,'sine')
+    burst(1100,.7,.11,.14)
+  }else if(kind==='swim'){
+    burst(540,.6,.18,.12)
+  }else if(kind==='splash'){
+    tone(235,55,.26,.15,'sine')
+    burst(680,.55,.29,.22)
+  }else if(kind==='jump'){
+    tone(142,225,.085,.13,'triangle')
+  }else if(kind==='mantle'){
+    tone(104,162,.075,.14,'triangle')
+    burst(950,1.2,.06,.09,.04)
+  }else if(kind==='land'){
+    tone(118,42,.095,.22,'triangle')
+    burst(780,1.0,.055,.12)
+  }
+}
+function bump(){
+  if(!audio || audio.state!=='running') return
+  const note=audio.createOscillator(),gain=audio.createGain()
+  note.frequency.value=100
+  note.frequency.exponentialRampToValueAtTime(31,audio.currentTime+.28)
+  gain.gain.exponentialRampToValueAtTime(.001,audio.currentTime+.35)
+  note.connect(gain).connect(master)
+  note.start()
+  note.stop(audio.currentTime+.36)
+}
+function overlay(which){
+  if(paused&&!mapOpen&&which!=='pause'&&!saveSpeed())return
+  fishing.release()
+  if(which)document.exitPointerLock?.()
+  keys.clear()
+  paused=!!which
+  mapOpen=which==='map'
+  el('overlay').hidden=!paused
+  el('panel').hidden=mapOpen
+  el('atlas').hidden=!mapOpen
+  if(mapOpen)chart(player.active?player.view:state,true,player.discovered)
+  if(audio && el('audio').getAttribute('aria-pressed')==='true') paused?audio.suspend():audio.resume()
+  if(!paused)canvas.focus()
+}
+function changeCamera(){
+  if(player.active){
+    if(fishing.active){toast('Olta eldeyken birinci şahıs aktif');return}
+    player.toggleCamera()
+    return
+  }
+  mode=(mode+1)%3
+  zoom=1;orbit=0;tilt=0
+  resize()
+  toast(cameras[mode])
+}
+el('pause').onclick=()=>overlay('pause')
+el('resume').onclick=()=>overlay()
+el('chart').onclick=()=>overlay('map')
+el('atlas').onclick=()=>overlay()
+el('cam').onclick=changeCamera
+el('audio').onclick=toggleSound
+el('restart').onclick=()=>{
+  Object.assign(state,spawn)
+  player.embark()
+  refreshMode()
+  foam.reset()
+  orbit=tilt=0;mode=1;zoom=1
+  overlay()
+}
+const arrows={ArrowUp:'KeyW',ArrowDown:'KeyS',ArrowLeft:'KeyA',ArrowRight:'KeyD'}
+const drive=['KeyW','KeyA','KeyS','KeyD','Space']
+window.addEventListener('keydown',e=>{
+  if(e.target===limit){
+    if(e.key==='Enter'){e.preventDefault();overlay()}
+    else if(e.key==='Escape'){limit.value=state.maxKnots;overlay()}
+
+    return
+  }
+  if(e.ctrlKey||e.metaKey||e.altKey) return
+  const key=player.active?e.code:arrows[e.code]||e.code
+  if(player.active&&key==='Space'){
+    e.preventDefault()
+    if(!e.repeat)jump()
+    return
+  }
+  if(player.active && (key.startsWith('Arrow')||key.startsWith('Shift'))&&!paused){
+    e.preventDefault()
+    keys.add(key)
+  }
+  if(key==='KeyQ'&&fishing.active&&!paused){
+    e.preventDefault()
+    if(!e.repeat)fishing.input(true,state)
+    return
+  }
+  if(drive.includes(key)){
+    e.preventDefault()
+    if(!paused)keys.add(key)
+  }
+  if(e.repeat)return
+  if(key==='Escape')overlay(paused?null:'pause')
+  else if(key==='KeyM')overlay(mapOpen?null:'map')
+  else if(paused)return
+  else if(key==='KeyE')switchDeck()
+  else if(key==='KeyF')equip()
+  else if(key==='KeyX'&&player.active)player.toggleCrouch()
+  else if(key==='KeyR'&&fishing.active)fishing.cancel()
+  else if(key==='KeyC')changeCamera()
+  else if(key==='KeyB')skySystem.cycleMode()
+  else if(key==='KeyT')changeLight()
+  else if(key==='KeyV')toggleSound()
+  else if(key==='KeyH')el('hud').hidden=!el('hud').hidden
+  else if(key==='Enter' && e.target===el('chart'))overlay('map')
+})
+window.addEventListener('keyup',e=>{
+  keys.delete(e.code)
+  keys.delete(arrows[e.code]||e.code)
+  if(e.code==='Space'&&player.active)player.releaseJump()
+  if(e.code==='KeyQ'&&fishing.active&&!paused)fishing.input(false,state)
+})
+window.addEventListener('blur',()=>{keys.clear();drag=null;player.releaseJump();fishing.release()})
+document.addEventListener('visibilitychange',()=>{if(document.hidden && (player.active||Math.abs(state.v)>.1))overlay('pause')})
+for(const button of document.querySelectorAll('[data-key]')){
+  button.onpointerdown=e=>{
+    button.setPointerCapture(e.pointerId)
+    keys.add(button.dataset.key)
+    button.classList.add('pressed')
+  }
+  button.onlostpointercapture=()=>{
+    keys.delete(button.dataset.key)
+    button.classList.remove('pressed')
+  }
+}
+canvas.oncontextmenu=e=>e.preventDefault()
+canvas.onpointerdown=e=>{
+  if(paused)return
+  if(e.button===2 && player.active){
+    canvas.setPointerCapture(e.pointerId)
+    drag={x:e.clientX,y:e.clientY}
+    return
+  }
+  if(e.button!==0)return
+  if(player.active && e.pointerType==='mouse'){
+    if(fishing.active){
+      fishing.input(true,state)
+      return
+    }
+    if(canvas.requestPointerLock && document.pointerLockElement!==canvas){
+      canvas.requestPointerLock()?.catch(()=>toast('Sürükleyerek veya ok tuşlarıyla bak'))
+    }
+  }
+  canvas.setPointerCapture(e.pointerId)
+  drag={x:e.clientX,y:e.clientY}
+}
+window.addEventListener('mouseup',e=>{
+  if(e.button===0&&fishing.active&&!paused)fishing.input(false,state)
+})
+let captured=false
+document.addEventListener('pointerlockchange',()=>{
+ const was=captured
+ captured=document.pointerLockElement===canvas
+ if(was&&!captured&&!paused&&player.active)overlay('pause')
+})
+document.addEventListener('mousemove',e=>{
+  if(document.pointerLockElement===canvas && player.active && !paused){
+    player.look(e.movementX,e.movementY)
+  }
+})
+canvas.onpointermove=e=>{
+  if(!drag||document.pointerLockElement===canvas)return
+  if(player.active){
+    player.look((e.clientX-drag.x)*1.7,(e.clientY-drag.y)*1.7)
+    drag={x:e.clientX,y:e.clientY}
+    return
+  }
+  orbit+=.006*(drag.x-e.clientX)
+  if(mode!==1) orbit=Math.atan2(Math.sin(orbit),Math.cos(orbit))
+  tilt=clamp(tilt+(e.clientY-drag.y)*.004,-.21,.62)
+  drag={x:e.clientX,y:e.clientY}
+}
+canvas.onlostpointercapture=()=>drag=null
+canvas.onwheel=e=>{
+  if(player.active)player.zoomCamera(e.deltaY)
+  else zoom=clamp(zoom*Math.exp(e.deltaY*.001),.71,1.8)
+}
+canvas.ondblclick=()=>{zoom=1;orbit=tilt=0}
+player.embark()
+refreshMode()
+const clock=new T.Clock()
+function frame(){
+  requestAnimationFrame(frame)
+  const dt=Math.min(.1,clock.getDelta())
+  if(paused)return
+  t+=dt
+  skySystem.evolve(dt)
+  elapsed+=dt
+  while(elapsed>=1/120){
+    step(1/120)
+    elapsed-=1/120
+  }
+  if(player.active){
+    const scale=dt*650
+    player.look((keys.has('ArrowRight')-keys.has('ArrowLeft'))*scale,(keys.has('ArrowDown')-keys.has('ArrowUp'))*scale)
+  }
+  pose(dt)
+  skySystem.update(dt,t,camera,sun,ambient,stepSound)
+  environment(t,dusk,camera)
+  foam.update(dt,t,state,camera.position)
+  if(audio){
+    const power=Math.min(1,Math.abs(state.v)/16)
+    engine.frequency.value=43+power*49+Math.sin(t*25)*1.5
+    motor.gain.value=player.active?0:.18+.31*power
+    const wash=.5+.5*Math.sin(t*1.62+.48*Math.sin(camera.position.x*.28+camera.position.z*.11))
+    const rush=wash*wash*(.7+.3*Math.sin(.54*t))
+    seaFilter.frequency.setTargetAtTime(610+power*1590+1080*rush+2600*wx.rain,audio.currentTime,.16)
+    wind.gain.setTargetAtTime(.125+power*.32+.18*rush+wx.rain*.16+wx.gale*.15-.07*wx.mist,audio.currentTime,.12)
+  }
+  drawSea(camera,t,state,foam.mesh,dusk)
+  fishing.draw(renderer,dusk)
+  hud(player.active?player.view:state)
+
+}
+frame()

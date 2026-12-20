@@ -1,0 +1,360 @@
+import * as T from 'three'
+import {V,kit} from './mesh.js'
+import {height} from './ocean.js'
+import {obstacles} from './world.js'
+import {surfaceAt} from './terrain.js'
+import {el,toast} from './hud.js'
+import {rodView,createFish} from './angler.js'
+
+const species=[
+  {name:'İstavrit', back:0x2581a1, silver:0xb1d8db, fin:0xf9cb40, min:.18, max:.51},
+  {name:'Çipura', back:0x556780, silver:0xe4d69e, fin:0xe8a533, min:.43, max:1.47},
+  {name:'Levrek', back:0x277366, silver:0xc6e5db, fin:0x549a8f, min:.76, max:3.46},
+  {name:'Mercan', back:0xc04b53, silver:0xffaca1, fin:0xf65b33, min:.51, max:2.72},
+  {name:'Palamut', back:0x194574, silver:0x82c5dc, fin:0x25598e, min:1.23, max:5.67}
+]
+const {clamp,damp}=T.MathUtils
+const kg=n=>n.toFixed(2).replace('.',',')+' kg'
+const storageKey='pruva.catch.v1'
+
+function recordBook(){
+  const entries=species.map(()=>({count:0,best:0}))
+  try{
+    const saved=JSON.parse(localStorage.getItem(storageKey))
+    entries.forEach((entry,i)=>{
+      const row=saved?.[i]
+      if(Number.isSafeInteger(row?.count)&&row.count>0&&Number.isFinite(row.best)&&row.best>0){
+        entry.count=row.count
+        entry.best=row.best
+      }
+    })
+  }catch{}
+  function display(){
+    el('total').textContent=entries.reduce((n,row)=>n+row.count,0)
+    el('species').replaceChildren()
+    entries.forEach((entry,i)=>{
+      const row=document.createElement('div')
+      row.className='row'
+      row.textContent=species[i].name
+      const best=document.createElement('span')
+      best.textContent=entry.count?entry.count+' adet · '+kg(entry.best):'—'
+      row.append(best)
+      el('species').append(row)
+    })
+  }
+  display()
+  return (i,weight)=>{
+    const row=entries[i]
+    const title=!row.count?'İlk av':weight>row.best?'Yeni rekor':'Yakaladın'
+    row.count++
+    row.best=Math.max(weight,row.best)
+    try{localStorage.setItem(storageKey,JSON.stringify(entries))}catch{}
+    display()
+    return title
+  }
+}
+
+export function setupFishing(scene,player,keys,beep){
+  const rod=rodView()
+  const gear=new T.Group()
+  scene.add(gear)
+  const float=kit()
+  float.cyl(0x122935,0,.13,0,.018,.8)
+  float.rock(0xff3d16,0,.123,0,.137,.174,.137)
+  float.cyl(0xffefc8,0,.071,0,.136,.091)
+  float.cyl(0xffb914,0,.46,0,.04,.165)
+  const bobber=float.mesh()
+  const fish=species.map(createFish)
+  gear.add(bobber,...fish)
+  const rope=new T.BufferGeometry()
+  const points=new T.BufferAttribute(new Float32Array(33*3),3)
+  rope.setAttribute('position',points)
+  const line=new T.Line(rope,new T.LineBasicMaterial({color:0xfffae2,transparent:true,opacity:.91}))
+  line.frustumCulled=false
+  gear.add(line)
+  const rings=[0,1,2].map(()=>{
+    const ring=new T.Mesh(new T.RingGeometry(.92,1,48).rotateX(-Math.PI/2),
+      new T.MeshBasicMaterial({color:0xf3ffff,transparent:true,side:T.DoubleSide,depthWrite:false}))
+    gear.add(ring)
+    return ring
+  })
+  const spray=new T.InstancedMesh(new T.IcosahedronGeometry(.047),
+    new T.MeshBasicMaterial({color:0xcffbff}),22)
+  const drop=new T.Object3D()
+  spray.frustumCulled=false
+  gear.add(spray)
+  function splash(seconds){
+    spray.visible=seconds>=0 && seconds<.7
+    if(!spray.visible)return
+    for(let i=0;i<spray.count;i++){
+      const a=i*2.4
+      const spread=(.55+i%6*.31)*seconds
+      const rise=seconds*(1.45+i%7*.32-4.9*seconds)
+      drop.position.set(end.x+Math.sin(a)*spread,end.y+rise,end.z+Math.cos(a)*spread)
+      drop.scale.setScalar(rise>0?1-seconds:0)
+      drop.scale.y*=1.65
+      drop.updateMatrix()
+      spray.setMatrixAt(i,drop.matrix)
+    }
+    spray.instanceMatrix.needsUpdate=true
+  }
+  const remember=recordBook()
+  let active=false,phase='ready',age=0,charge=0,waiting=0
+  let remaining=0,stress=0,held=false,angle=.42,bend=0,kind=0,weight=0
+  let title='',pulling=false,lastTick=0
+  const target=V(),launch=V(),end=V(),origin=V(),forward=V(),side=V(),tip=V()
+  const eye=V()
+  const meter=el('meter')
+  const hint=el('fishHint')
+  function change(next){
+    phase=next
+    age=0
+    if(next==='ready'){
+      held=false
+      charge=stress=0
+      pulling=false
+    }
+    el('fishing').dataset.phase=phase
+    el('cancel').hidden=['ready','won','lost'].includes(phase)
+  }
+  function toggle(enabled){
+    active=enabled
+    gear.visible=enabled
+    el('hud').classList.toggle('casting',enabled)
+    el('station').hidden=!enabled
+    el('rodLabel').textContent=enabled?'Oltayı kaldır':'Oltayı al'
+    angle=.31
+    bend=0
+    change('ready')
+  }
+  toggle(false)
+  function chooseSpot(state,distance){
+    forward.set(Math.sin(player.yaw),0,-Math.cos(player.yaw))
+    side.set(-forward.z,0,forward.x)
+    origin.copy(eye)
+    let water=false
+    for(let d=.5;d<=distance+.49;d+=.5){
+      target.copy(origin).addScaledVector(forward,d)
+      const {x,z}=target
+      const dry=surfaceAt(x,z)>-.05
+      const occupied=obstacles.some(o=>Math.abs(x-o.x)<o.w/2+.5&&Math.abs(z-o.z)<o.d/2+.5)
+      const boatDistance=Math.hypot(x-state.x,z-state.z)
+      if(dry||occupied||boatDistance<3.2){
+        if(!water && d<4)continue
+        if(!water||d<7)return false
+        target.addScaledVector(forward,-1.1)
+        return true
+      }
+      water=true
+    }
+    return water
+  }
+  function input(down,state){
+    if(!active||(!player.canFish&&phase==="ready"&&down))return
+    if(down && !held){
+      if(phase==='ready'||phase==='lost'||(phase==='won' && age>1.05)){
+        charge=0
+        change('charge')
+      }else if(phase==='bite'){
+        remaining=1
+        stress=.21
+        lastTick=0
+        change('fight')
+        beep(560,780,.12)
+      }else if(phase==='wait'){
+        fail('Erken çektin')
+      }
+    }
+    held=down
+    if(!held && phase==='charge'){
+      if(!chooseSpot(state,7+charge*11)){
+        change('ready')
+        toast('Açık suya doğru nişan al')
+        return
+      }
+      player.focusWater()
+      launch.copy(tip).y-=.76
+      change('cast')
+      beep(820,145,.29)
+    }
+  }
+  function fail(message){
+    title=message
+    change('lost')
+    beep(220,80,.32)
+  }
+  function fight(dt){
+    const energy=weight/species[kind].max
+    const cycle=age%(2.9+energy*.36)
+    pulling=cycle>1.72 && cycle<2.62
+    if(held){
+      stress+=dt*(pulling?1.04:.17+energy*.05)
+      if(!pulling) remaining-=dt*(.285-.08*energy)
+      if(age-lastTick>.142){
+        beep(254+stress*270,152,.044)
+        lastTick=age
+      }
+    }else{
+      stress=Math.max(0,stress-dt*(pulling?.48:.74))
+      remaining=Math.min(1,remaining+dt*(pulling?.069:.015))
+    }
+    if(stress>=1) fail('Misina koptu')
+    else if(age>28) fail('Balık kurtuldu')
+    else if(remaining<=0){
+      launch.copy(end)
+      title=remember(kind,weight)
+      change('won')
+      beep(523,659,.15)
+      beep(784,1046,.34,.15)
+    }
+  }
+  function updatePhase(dt){
+    age+=dt
+    switch(phase){
+      case 'charge':
+        charge=Math.min(1,age/1.35)
+        break
+      case 'cast':
+        if(age>.74){
+          waiting=2.4+Math.random()*3.3
+          change('wait')
+          beep(370,90,.21)
+        }
+        break
+      case 'wait':
+        if(age>waiting){
+          kind=Math.floor(Math.random()*(charge>.55?5:4))
+          const type=species[kind]
+          weight=type.min+(type.max-type.min)*Math.random()
+          change('bite')
+          beep(830,1050,.14)
+          beep(1080,1310,.19,.17)
+        }
+        break
+      case 'bite':
+        if(age>2.7)fail('Balık kaçtı')
+        break
+      case 'fight':fight(dt);break
+      case 'lost':
+        if(age>3)change('ready')
+        break
+    }
+  }
+  function animateLine(t,camera){
+    const wet=['wait','bite','fight'].includes(phase)
+    const success=phase==='won'
+    const preview=phase==='charge'
+    line.visible=bobber.visible=true
+    end.copy(target)
+    if(phase==='fight'){
+      end.lerp(origin,.8*(1-remaining))
+      end.addScaledVector(forward,1.3*(1-remaining))
+      end.addScaledVector(side,Math.sin(age*3.4)*Math.min(1,remaining*2))
+    }
+    end.y=height(end.x,end.z,t)+.065
+    if(phase==='cast'){
+      const u=Math.min(1,age/.74)
+      end.lerpVectors(launch,end,u)
+      end.y+=Math.sin(u*Math.PI)*2.25
+    }
+    if(phase==='ready'||phase==='lost'||preview){
+      end.copy(tip).add(V(.112*Math.sin(t*2),-.76,.1*Math.cos(t*2)))
+    }
+    if(phase==='bite')end.y-=.18+.145*Math.sin(age*16)
+    if(phase==='fight')end.y+=Math.max(0,Math.sin(age*5))*(pulling?.61:.12)
+    if(success){
+      const u=Math.min(1,age/1.06)
+      end.set(-.042,.33+.039*Math.sin(t*3),-1.64)
+      camera.localToWorld(end)
+      end.lerpVectors(launch,end,1-(1-u)**2)
+      end.y+=Math.sin(u*Math.PI)*1.4
+    }
+    bobber.scale.setScalar(wet||phase==='cast'?1:.39)
+    const sprayTime=phase==='fight' && pulling ? age%(2.9+weight/species[kind].max*.36)-1.72 : age
+    splash(wet?sprayTime:-1)
+    bobber.position.copy(end)
+    bobber.rotation.z=.18*Math.cos(t*4)
+    if(line.visible){
+      for(let i=0;i<=32;i++){
+        const u=i/32
+        const slack=wet && phase!=='fight' ? .32 : .018
+        points.setXYZ(i,T.MathUtils.lerp(tip.x,end.x,u),T.MathUtils.lerp(tip.y,end.y,u)-slack*4*u*(1-u),T.MathUtils.lerp(tip.z,end.z,u))
+      }
+      points.needsUpdate=true
+    }
+    fish.forEach((m,i)=>{
+      m.visible=i===kind && (success||phase==='fight')
+      if(!m.visible)return
+      m.scale.setScalar((.64+Math.sqrt(weight)*.36)*(success?.8:1))
+      m.position.copy(end)
+      m.position.y-=success?.27:.13
+      m.rotation.set(.27*Math.sin(t*13),-player.yaw+.32*Math.sin(t*9),success?1.28+.17*Math.sin(t*10):.24*Math.cos(t*7),'YXZ')
+    })
+    rings.forEach((ring,i)=>{
+      ring.visible=wet||preview
+      if(!ring.visible)return
+      const u=(age*(phase==='wait'?.65:1.42)+i/3)%1
+      ring.position.copy(preview?target:end)
+      ring.position.y=height(ring.position.x,ring.position.z,t)+.092
+      ring.scale.setScalar(.18+u*(preview?.85:1.08))
+      ring.material.opacity=1-u
+      ring.material.color.set(preview?0xffcf53:0xebffff)
+    })
+  }
+  function drawHUD(){
+    let text='',button='Oltayı at',value=null
+    if(phase==='ready')text='Suya bak · Basılı tut ve bırak'
+    if(phase==='charge'){
+      const length=Math.hypot(target.x-origin.x,target.z-origin.z)
+      text=Math.round(length)+' m · Bırakınca atılır'
+      value=charge
+      button='Bırak'
+    }
+    if(phase==='cast'){text='Olta atılıyor';button='Atış'}
+    if(phase==='wait'){text='Şamandırayı izle · Vuruşu bekle';button='Bekle'}
+    if(phase==='bite'){text='Balık vurdu!';button='İğneyi tak';value=1-age/2.7}
+    if(phase==='fight'){
+      text=(pulling||stress>.74?'Bırak, misina geriliyor!':'Basılı tutarak sar')+' · %'+Math.floor(100*(1-remaining))
+      value=stress
+      button=pulling||stress>.74?'Bırak':'Sar'
+    }
+    if(phase==='won'){
+      text=title+' · '+species[kind].name+' · '+kg(weight)
+      button='Tekrar at'
+    }
+    if(phase==='lost'){text=title;button='Tekrar at'}
+    hint.textContent=text
+    el('castText').textContent=button
+    meter.hidden=value===null
+    el('fill').style.transform='scaleX('+clamp(value||0,0,1)+')'
+    el('fishing').classList.toggle('danger',phase==='fight'&&(pulling||stress>.74))
+  }
+  function update(dt,t,state,camera){
+    if(!active)return
+    if(player.wet||!player.active){toggle(false);return}
+    if(['cast','wait','bite','fight'].includes(phase)&&Math.hypot(camera.position.x-target.x,camera.position.z-target.z)>28)fail('Misina menzili aşıldı')
+    eye.copy(camera.position)
+    updatePhase(dt)
+    if(phase==='won' && age>1.1 && keys.size)change('ready')
+    let pitch=.31
+    if(phase==='charge')pitch=.38+charge*.46
+    if(phase==='cast')pitch=.12+age*.17
+    if(phase==='fight')pitch=.45+stress*.4
+    if(phase==='won')pitch=.53
+    angle=damp(angle,pitch,phase==='cast'?21:9,dt)
+    bend=damp(bend,phase==='fight'?stress*.91+.18:phase==='won'?.36:.075,9,dt)
+    tip.copy(rod.pose(dt,t,camera,player.stride,angle,bend,phase==='fight'&&held))
+    if(phase==='charge')chooseSpot(state,7+charge*11)
+    animateLine(t,camera)
+    drawHUD()
+  }
+  return {
+    get active(){return active},
+    get locked(){return active&&!['ready','lost','won'].includes(phase)},
+    get aiming(){return phase==='charge'},
+    toggle,input,update,
+    draw(renderer,dusk){if(active)rod.draw(renderer,dusk)},
+    cancel:()=>change('ready'),
+    release:()=>{held=false;if(phase==='charge')change('ready')}
+  }
+}

@@ -1,0 +1,384 @@
+import {weather as wx,setShelf,height as waterLevel} from './swell.js'
+import {unlocked} from './market.js'
+import {waterfront} from './waterfront.js'
+import {village,pine} from './bay.js'
+import {terrainFace,solid,surfaceAt,solidCyl,solidCone,solidEllipsoid} from './terrain.js'
+import {cottage,landmark,port,lookout,square,windmill,mills} from './town.js'
+import * as T from 'three'
+import {kit,V,random,pick,surface,tau} from './mesh.js'
+export const land = []
+export const splashSites=[]
+export const obstacles=[]
+// Expand only the passages between groups. Keep the port and its spawn fixed.
+const spacing=10
+const homeIslands=[
+  [-55,-107,44,9,'Fener Koyu'], [106,-116,20,17,'Taşkemer'],
+  [-220,56,67,34,'Çamlı Ada'],[195,108,58,17,'Mercan Adası'],
+  [5,272,51,29,'Yelken Adası'],[-316,-294,101,64,'Kuzeyburnu'],
+  [71,-370,66,38,'İkizler'],[374,-232,92,51,'Sarp Ada'],
+  [-380,320,97,49,'Günbatımı'],[388,347,81,42,'Kırlangıç'],
+  [-12,498,59,28,'Güney Feneri']
+]
+const [homeX,homeZ]=homeIslands[0]
+export const seaBounds={x:homeX*(1-spacing),z:homeZ*(1-spacing),radius:600*spacing}
+function relocate([x,z,...rest]){
+  let anchor,nearest=Infinity
+  for(const [ax,az] of homeIslands){
+    const distance=Math.hypot(x-ax,z-az)
+    if(distance<nearest){anchor=[ax,az];nearest=distance}
+  }
+  return [x+(anchor[0]-homeX)*(spacing-1), z+(anchor[1]-homeZ)*(spacing-1), ...rest]
+}
+export const marks=homeIslands.map(relocate)
+const islets = [
+  [-108,-46,21,7],[-99,-112,33,29],[-165,-153,52,52],[-190,-190,70,69],
+  [63,-96,12,13],[166,-152,41,44],[205,-177,48,66],[289,-6,44,33],
+  [-174,205,29,9],[-266,161,24,14],[82,215,18,6],[261,188,29,15],
+  [178,39,15,9],[-89,394,23,26],[-400,-57,34,27],[-380,11,44,19],
+  [-450,-242,29,23],[158,-334,42,25],[216,-420,36,41],[-67,-291,27,29],
+  [456,135,24,17],[-259,402,31,12],[-472,178,31,21],[462,-75,40,25],
+  [308,454,45,25],[-80,-520,41,32],[-197,-460,29,28],[-181,484,38,23]
+].map(relocate)
+function outline(x,z,r,h,name){
+  const phase=random(0,tau)
+  const radius=a=>r*(1+.075*Math.sin(3*a+phase)+.062*Math.cos(5*a+phase)+.038*Math.sin(9*a-phase))
+  const point=(a,k,y)=>V(x+Math.sin(a)*radius(a)*k,y,z+Math.cos(a)*radius(a)*k)
+  const coast=Array.from({length:72},(_,i)=>point(i*tau/72,1,0))
+  const island={x,z,r,h,radius,coast,name}
+  land.push(island)
+  return {island,point}
+}
+function tree(b,x,y,z,h,bay=false){
+  const slim=random()<.32
+  const tint=pick(slim?[0x275e42,0x1b664e,0x204b3a]:[0x296851,0x397e50,0x527b3e,0x26604e,0x467548])
+  const angle=slim?random(0,6):0
+  if(bay){
+    if(Math.hypot(x+55,z+107)>27 && Math.sin(x*7+z*11)>.15)pine(b,x,y,z,9+h*.64,slim)
+    return
+  }
+  if(Math.hypot(x+190,z+190)<12.75||Math.hypot(x+103,z+109.52)<3)return
+  solidCyl(x,z,h*.047,y-.4,y+h*.44,'wood')
+  b.cyl(0x654431,x,y+h*.22,z,h*.047,h*.44)
+  if(slim){
+    solidEllipsoid(x,y+h*.55,z,h*.139*.9,h*.6*.9,h*.139*.9,'grass')
+    b.rock(tint,x,y+h*.55,z,h*.139,h*.6,h*.139,0,angle)
+  }else{
+    const c=tint
+    solidCone(x,z,h*.32*.97,y+h*.175,y+h*.825,'grass')
+    solidCone(x,z,h*.25*.97,y+h*.445,y+h*1.035,'grass')
+    solidCone(x,z,h*.145*.97,y+h*.77,y+h*1.13,'grass')
+    b.cone(c,x,y+h*.5,z,h*.32,h*.65)
+    b.cone(c,x,y+h*.74,z,h*.25,h*.59)
+    b.cone(0x509153,x,y+h*.95,z,h*.145,h*.36)
+  }
+}
+function tower(b,x,y,z){
+  lookout(b,x,y,z)
+  const white=0xfff6d5, red=0xd23722, iron=0x17374a
+  b.cyl(white,x,y+1,z,4.55,2)
+  for(let i=0;i<5;i++) b.add(new T.CylinderGeometry(3.55-(i+1)*.273,3.55-i*.273,4.01,16),i%2?red:white,x,y+4+4*i,z)
+  b.cyl(iron,x,y+22.3,z,3.74,.62)
+  b.cyl(white,x,y+22.75,z,3.33,.36)
+  b.cyl(0xffc74c,x,y+24.7,z,2.03,3.5)
+  b.cone(red,x,y+27.64,z,2.91,2.75)
+  b.cyl(iron,x,y+29.55,z,.09,2.33)
+  for(let i=0;i<12;i++){
+    const a=i*tau/12
+    b.cyl(iron,x+2*Math.sin(a),y+24.62,z+2*Math.cos(a),.114,3.61)
+    b.cyl(iron,x+3.34*Math.sin(a),y+23.44,z+3.34*Math.cos(a),.045,1.07)
+  }
+  b.add(new T.TorusGeometry(3.36,.049,5,24),iron,x,y+23.96,z,1,1,1,Math.PI/2)
+  for(let i=0;i<4;i++) b.box(iron,x,y+4+i*4,z+3.42-i*.28,.72,1.45,.25)
+}
+function buildIsland(scene,[x,z,r,peak,name],index){
+  // A smooth sandy fringe and a flatter upper terrace leave continuous routes inland.
+  const h=Math.min(peak,r*.3)
+  const b=kit()
+  const {island,point}=outline(x,z,r,h,name)
+  const ground=surface()
+  const n=64
+  const grass=index%4===3?[0xbabc55,0xa6b453,0xc1c25b]:[0x8fb94f,0x99c552,0x8bb34a]
+  const sand=[0xffdfa5,0xf4d298,0xeec68f]
+  const gravel=[0xc19f7e,0xe1bf95,0xd1b38d]
+  const levels=[[1.045,-1.1],[.985,.21],[.93,.76],[.85,1.2],[.76,h*.31+.9],[.66,h*.65+.45],[.55,h*.89],[.46,h],[.3,h],[.16,h],[0,h]]
+  let previous
+  for(const [k,elevation] of levels){
+    const ring=Array.from({length:n},(_,j)=>{
+      const angle=j*tau/n
+      const p=point(angle,k,elevation)
+      if(index===0 && p.z>-89) p.y=Math.min(p.y,1.45+Math.max(0,-p.z-69)*.375)
+      return p
+    })
+    if(previous)for(let i=0;i<n;i++){
+      const j=(i+1)%n
+      const path=i%16===0 || i%16===15
+      const colors=k<=.16?[grass[0]]:k>=.85||path?sand:k>=.66&&i>19&&i<43?gravel:grass
+      terrainFace(ground,previous[i],previous[j],ring[i],pick(colors))
+      terrainFace(ground,ring[i],previous[j],ring[j],pick(colors))
+    }
+    previous=ring
+  }
+  // Leave a band of darker saturated sand above the water line.
+  const beach=ground.geometry(),colors=beach.attributes.color
+  for(let i=0;i<colors.count;i++){
+    const wet=1-T.MathUtils.smoothstep(beach.attributes.position.getY(i),.04,.97)
+    colors.setXYZ(i,colors.getX(i)*(1-.49*wet),colors.getY(i)*(1-.44*wet),colors.getZ(i)*(1-.36*wet))
+  }
+  b.add(beach,null,0,0,0)
+  const lighthouse=[0,4,10].includes(index)
+  const town=[0,2,3,6,8,9].includes(index)
+  if(lighthouse){
+    const tx=x+(index===0?11.5:r*.17),tz=z+r*.15
+    if(index===0)lookout(b,tx,h,tz,true)
+    else tower(b,tx,h,tz)
+    island.tower={x:tx,z:tz}
+  }
+  if(index===0)village(b)
+  else if(town){
+    for(const side of [-1,1])for(let i=-1;i<=1;i++){
+      if(side===1 && lighthouse)continue
+      const px=x+side*r*.235,pz=z+i*r*.19
+      cottage(b,px,h,pz,Math.min(1.36,r/47))
+      if(r>65)cottage(b,x+side*r*.355,h-.35,pz,1.03)
+    }
+  }
+  if(index===0)square(b,x,z,h)
+  else if(index===4||index===9)windmill(b,scene,x-r*.2,z,h)
+  else if(!lighthouse&&r>=28)landmark(b,x,z,h,index)
+  // Keep the cardinal trails and the village square free of trunks and boulders.
+  const blockedPath=p=>Math.abs(p.x-x)<2.55||Math.abs(p.z-z)<2.55||
+    (index===0&&p.z>-92&&Math.abs(p.x+51)<21)
+  for(let i=0;i<r*.66;i++){
+    const a=random(0,tau)
+    const p=point(a,random(.73,.94),0)
+    if(blockedPath(p))continue
+    const y=surfaceAt(p.x,p.z)
+    const w=random(.36,Math.min(3.5,.065*r))
+    const rise=random(.52,1.29)*w
+    b.rock(pick(gravel),p.x,y-.1,p.z,w,rise,w,0,a)
+    if(rise>.4&&y<.94){
+      const sx=p.x+Math.sin(a)*w*.88,sz=p.z+Math.cos(a)*w*.88
+      const groundY=surfaceAt(sx,sz)
+      if(groundY<.5)splashSites.push({x:sx,z:sz,level:Math.max(groundY,-.17),angle:a,next:0})
+    }
+    if(rise>.41)solid(p.x,p.z,w*1.72,w*1.72,y-1,y+rise,true)
+  }
+  for(let i=0;i<r*1.95;i++){
+    const a=random(0,tau), dist=Math.sqrt(random())*.79
+    const p=point(a,dist,0)
+    if(blockedPath(p)||dist<.2 || (town&&dist<.46))continue
+    if(lighthouse&&Math.hypot(p.x-island.tower.x,p.z-island.tower.z)<7)continue
+    if(r<20&&random()<.69)continue
+    tree(b,p.x,surfaceAt(p.x,p.z)-.26,p.z,random(.77,1.62)*Math.min(6.7,r*.144),index===0)
+  }
+  const detail=kit()
+  for(let i=0;i<Math.floor(r*5);i++){
+    const a=random(0,tau),p=point(a,random(.29,.82),0)
+    if(blockedPath(p))continue
+    const y=surfaceAt(p.x,p.z)
+    const size=random(.07,.26)
+    detail.rock(pick([0x629538,0x739f3a,0x678e48]),p.x,y,p.z,size*1.3,size*1.55,size)
+    if(i%3===0)detail.rock(pick([0xffba1f,0xffedce,0xe7829e]),p.x,y+size*1.36,p.z,.076,.089,.081)
+  }
+  island.detail=detail.mesh()
+  island.detail.castShadow=false
+  scene.add(b.mesh(),island.detail)
+}
+function harbour(scene){
+  const b=kit()
+  port(b,obstacles)
+  for(let i=0;i<17;i++){
+    const angle=i/16*Math.PI
+    const x=marks[1][0]-22+21*Math.cos(angle)
+    const z=marks[1][1]+10-10*Math.cos(angle)
+    b.rock(pick([0xd3b890,0xb5a089,0xcdb396]),x,5+18*Math.sin(angle),z,5.45,6.4,7.8,.5*Math.sin(i),i*.81,angle*.15)
+    if(i%2===0) tree(b,x,9+18*Math.sin(angle),z,random(3,6))
+  }
+  scene.add(b.mesh())
+}
+export function createWorld(scene){
+  ;[...marks,...islets].forEach((data,i)=>buildIsland(scene,data,i))
+  harbour(scene)
+  waterfront(scene)
+  const radarBox=scene.getObjectByName('Radar')
+  solid(-63,-60.44,3.9,1.16,1.54,2.68)
+  for(const [x,z] of [[-197,-192],[-190,-198],[-183,-194]])solid(x,z,4.32,4.6,21,23.6)
+  for(const s of [-1,1]){
+    solid(-190+3*s,-184,.7,3.25,21,21.67)
+    solid(-190+5*s,-187,.18,.18,21,25.6)
+    solid(-190+5.8*s,-186,1.42,.94,21,23.46)
+  }
+  solid(-190,-184,2.32,2.32,21,21.65,true)
+  const campLight=new T.PointLight(0xff8c36,8,10)
+  campLight.position.set(-190,22.54,-184)
+  scene.add(campLight)
+  const distant=kit()
+  for(let i=0;i<86;i++){
+    const a=tau*i/86, r=random(854,1010)
+    distant.rock(0x517e95,r*Math.cos(a),-40,r*Math.sin(a),random(80,190),random(64,135),115,.15,a)
+  }
+  const mountains=distant.mesh()
+  mountains.material=new T.MeshBasicMaterial({color:0x769db1,fog:false})
+  mountains.castShadow=false
+  scene.add(mountains)
+  const clouds=kit()
+  for(let i=0;i<42;i++){
+    const a=random(0,tau),h=random(121,240)
+    const x=620*Math.cos(a),z=620*Math.sin(a)
+    for(let j=-4;j<=4;j++){
+      const k=random(10,32)*(1.4-Math.abs(j)/5)
+      clouds.rock(0xfff9ed,x+Math.cos(a+1.57)*j*18,h+k*.45,z+Math.sin(a+1.57)*j*18,32,k,24,0,i)
+    }
+  }
+  const cloud=clouds.mesh()
+  cloud.material=new T.MeshLambertMaterial({color:0xfff7e6,flatShading:true,emissive:0x746662})
+  cloud.castShadow=false
+  scene.add(cloud)
+  const buoys=[]
+  for(const [x,z] of [[-14,-37],[31,-36],[48,-76],[-10,-88],[-129,30],[117,123],[44,161],[-47,-180]].map(relocate)){
+    const b=kit(),paint=x>0?0x039d7a:0xf23818
+    b.cyl(paint,0,.16,0,1.02,.56)
+    b.cyl(0xfff2cf,0,.49,0,.84,.18)
+    b.cone(paint,0,1.41,0,.73,1.88)
+    b.cyl(0x233e4b,0,2.17,0,.095,1.3)
+    b.cyl(paint,0,2.87,0,.29,.42)
+    b.rock(0xffda80,0,3.18,0,.17,.19,.17)
+    const buoy=b.mesh()
+    buoy.position.set(x,0,z)
+    scene.add(buoy)
+    buoys.push(buoy)
+  }
+  const yachts=[]
+  for(const [x,z,angle] of [[-24,-58,-.51],[36,-91,1.17],[-88,65,.52],[108,163,-1.2],[214,-257,1.57],[-158,-203,1.13]].map(relocate)){
+    const b=kit()
+    b.rock(0xf7ecda,0,.51,0,1.72,1.08,5.2)
+    b.rock(0x235476,0,.15,0,1.85,.7,5.55)
+    b.box(0xe3aa61,0,1.25,.61,1.94,.39,4)
+    b.cyl(0x664635,0,6.5,0,.083,12.1)
+    const canvas=surface()
+    for(const side of [-1,1]){
+      const tip=V(.1,side<0?10.4:12.23,side*.13)
+      const start=V(.1,2,side*.13)
+      const end=V(1.3,2,side*4.48)
+      const belly=V(1.26,5.27,side*1.63)
+      canvas.tri(tip,start,belly,0xfff9ec)
+      canvas.tri(tip,belly,end,0xfff1c9)
+      canvas.tri(start,end,belly,0xfff8ec)
+      canvas.tri(start,end,V(1.3,1.62,side*4.48),0xf96036)
+    }
+    b.add(canvas.geometry(),null,0,0,0)
+    const yacht=b.mesh()
+    yacht.position.set(x,0,z)
+    yacht.rotation.y=angle
+    scene.add(yacht)
+    yachts.push(yacht)
+    obstacles.push({x,z,w:3+Math.abs(Math.sin(angle))*5,d:3+Math.abs(Math.cos(angle))*5})
+  }
+  const flock=[]
+  const wing=new T.BoxGeometry(1.18,.075,.34).translate(.59,0,0)
+  const wingPaint=new T.MeshStandardMaterial({color:0xfff9ed})
+  for(let i=0;i<22;i++){
+    const bird=new T.Group()
+    const l=new T.Mesh(wing,wingPaint),r=l.clone()
+    r.rotation.y=Math.PI
+    bird.add(l,r)
+    scene.add(bird)
+    flock.push(bird)
+  }
+  const halo=document.createElement('canvas')
+  halo.width=halo.height=128
+  const ctx=halo.getContext('2d')
+  const glow=ctx.createRadialGradient(64,64,0,64,64,64)
+  glow.addColorStop(0,'#fffce9')
+  glow.addColorStop(.13,'#ffe28bcc')
+  glow.addColorStop(.43,'#ffb35b57')
+  glow.addColorStop(1,'#ff963100')
+  ctx.fillStyle=glow
+  ctx.fillRect(0,0,128,128)
+  const glowMap=new T.CanvasTexture(halo)
+  const lights=[]
+  function light(x,y,z,scale){
+    const light=new T.Sprite(new T.SpriteMaterial({map:glowMap,depthWrite:false,blending:T.AdditiveBlending,fog:false}))
+    light.position.set(x,y,z)
+    light.scale.set(scale,scale,1)
+    lights.push(light)
+    scene.add(light)
+  }
+  for(const i of [0,4,10]){
+    const {tower,h}=land[i]
+    light(tower.x,h+24.7,tower.z+2.1,19)
+  }
+  for(const s of [-1,1])for(let i=0;i<2;i++)light(-50+s*(i?13:3.61),4.83,i?-59.5:-61.5,5)
+  return (t,dusk,camera)=>{
+    radarBox.visible=!unlocked()
+    campLight.intensity=7+2*Math.sin(t*9)+Math.sin(t*15)
+    campLight.visible=campLight.position.distanceToSquared(camera.position)<1800
+    scene.userData.updateRoom(camera.position)
+    // The decorative horizon must never turn into a navigable mountain range.
+    mountains.position.set(camera.position.x,0,camera.position.z)
+    cloud.position.copy(mountains.position)
+    for(const a of land)a.detail.visible=Math.hypot(camera.position.x-a.x,camera.position.z-a.z)<a.r+68
+    lights.forEach((l,i)=>l.material.opacity=Math.max(dusk,wx.gale,wx.mist)*Math.exp(-wx.mist*l.position.distanceTo(camera.position)*.021)*(i<3?.95+.44*Math.sin(2*t+i):.74))
+    cloud.material.emissive.setRGB(.32+.36*dusk,.27-.12*dusk,.18-.066*dusk)
+    mountains.material.color.setRGB(.42-.056*dusk,.68-.49*dusk,.82-.61*dusk)
+    mountains.material.color.lerp(scene.fog.color,Math.min(1,wx.rain+wx.mist*2))
+    cloud.visible=wx.cover<.52
+    for(const mill of mills)mill.rotation.z=t*.48
+    cloud.rotation.y=t*.001
+    yachts.forEach((m,i)=>{
+      m.rotation.z=.064*Math.cos(1.33*t+i)
+      m.position.y=waterLevel(m.position.x,m.position.z,t)*.84
+    })
+    buoys.forEach((m,i)=>{
+      m.position.y=waterLevel(m.position.x,m.position.z,t)
+      m.rotation.z=.12*Math.cos(t*2+i*3)
+    })
+    flock.forEach((m,i)=>{
+      m.visible=wx.rain<.5
+      const a=t*.19+i*3.92
+      m.position.set(Math.cos(a)*(28+i*2)+6, 12+i*.86+Math.sin(a*4),-55+Math.sin(a)*34)
+      m.rotation.y=-a
+      for(const w of m.children) w.rotation.z=.22+.38*Math.sin(t*4+i)*Math.max(0,Math.sin(t*.82+i))
+    })
+  }
+}
+// Rasterise the same 64-sided rings used to build the sand mesh.
+// Red: distance from waterline, green: beach elevation, blue: shallow shelf.
+export const coastSize=1024
+export function shoreline(){
+  const n=2048, data=new Uint8Array(n*n*4)
+  const texture=new T.DataTexture(data,n,n)
+  texture.magFilter=texture.minFilter=T.LinearFilter
+  const center=new T.Vector2(Infinity,Infinity)
+  function update({x,z}){
+    if(Math.max(Math.abs(x-center.x),Math.abs(z-center.y))<280)return
+    center.set(Math.round(x),Math.round(z))
+    data.fill(0)
+    for(const island of land){
+      const r=island.r*1.21+60
+      const cx=island.x-center.x,cz=island.z-center.y
+      if(Math.max(Math.abs(cx),Math.abs(cz))>512+r)continue
+      const ring=Array.from({length:65},(_,i)=>island.radius(i*tau/64))
+      const xmin=Math.max(0,Math.floor(2*(cx-r)+1024)),xmax=Math.min(n,2*(cx+r)+1024)
+      for(let j=Math.max(0,Math.floor(2*(cz-r)+1024));j<Math.min(n,2*(cz+r)+1024);j++){
+        const dz=(j-1023.5)*.5-cz
+        for(let i=xmin;i<xmax;i++){
+          const dx=(i-1023.5)*.5-cx,d=Math.sqrt(dx*dx+dz*dz)
+          if(d>r)continue
+          const u=(Math.atan2(dx,dz)*64/tau+64)%64,k=Math.floor(u)
+          const radius=ring[k]+(ring[k+1]-ring[k])*(u-k)
+          const q=d/radius, gap=d-radius*.9946
+          if(gap>60)continue
+          const h=q>.985?.21-(q-.985)*21.833:q>.93?.21+(.985-q)*10:.76+(.93-q)*5.5
+          const off=4*(j*n+i)
+          data[off]=Math.max(data[off],Math.min(255,Math.round(204-10*gap)))
+          data[off+1]=Math.max(data[off+1],Math.min(255,Math.round(128+100*h)))
+          data[off+2]=Math.max(data[off+2],Math.round(255*Math.max(0,1-Math.max(0,gap)/60)**2))
+        }
+      }
+    }
+    setShelf(data,center)
+    texture.needsUpdate=true
+  }
+  return {texture,center,update}
+}
