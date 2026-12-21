@@ -43,12 +43,12 @@ export function height(x,z,t){
  }
  if(!shelf)return h
  const {center,data}=shelf
- const u=(x-center.x)*2+1023.5,v=(z-center.y)*2+1023.5
- if(u<0||v<0||u>=2047||v>=2047)return h
- const i=Math.floor(u),j=Math.floor(v),off=(i+2048*j)*4
- if(!data[off]&&!data[off+4]&&!data[off+8192]&&!data[off+8196])return h
+ const u=x-center.x+511.5,v=z-center.y+511.5
+ if(u<0||v<0||u>=1023||v>=1023)return h
+ const i=Math.floor(u),j=Math.floor(v),off=(i+1024*j)*4
+ if(!data[off]&&!data[off+4]&&!data[off+4096]&&!data[off+4100])return h
  const fx=u-i,fy=v-j
- const sample=k=>((1-fx)*data[off+k]+fx*data[off+k+4])*(1-fy)+((1-fx)*data[off+k+8192]+fx*data[off+k+8196])*fy
+ const sample=k=>((1-fx)*data[off+k]+fx*data[off+k+4])*(1-fy)+((1-fx)*data[off+k+4096]+fx*data[off+k+4100])*fy
  const gap=20.4-sample(0)*.1
  const smooth=x=>x<=0?0:x>=1?1:x*x*(3-2*x)
  const front=Math.sin(.88*gap+1.62*t+.48*Math.sin(x*.28+z*.11))

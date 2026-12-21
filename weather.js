@@ -41,6 +41,14 @@ export function climate(scene,boat,toast){
    })
  }
  // Wind-driven streaks in a repeating volume, independent of camera rotation.
+ let rainScale=1
+ function setEffects(level){
+   rainScale={low:.35,medium:.65,high:1}[level]
+   updateRainRange()
+ }
+ function updateRainRange(){
+   drops.setDrawRange(0,2*Math.floor(count*wx.rain*rainScale))
+ }
  const count=5200,coords=new Float32Array(count*6)
  for(let i=0;i<coords.length;i+=6){
    for(let j=0;j<3;j++)coords[i+j]=coords[i+j+3]=Math.random()
@@ -93,6 +101,7 @@ export function climate(scene,boat,toast){
  foam.frustumCulled=false
  foam.count=0
  boat.add(foam)
+ scene.userData.mirrorHide=[rain,foam]
  const spray=Array.from({length:440},()=>({age:3}))
  const drop=new T.Object3D()
  // A shallow sheet of aerated water spreads over the aft planks and drains away.
@@ -130,13 +139,17 @@ export function climate(scene,boat,toast){
  wash.position.set(0,1.779,3.51)
  wash.renderOrder=2
  boat.add(wash)
- let cursor=0
+ let cursor=0,activeSpray=0
  function breakWave(dt,t,sound){
    const film=wash.material.uniforms
    film.age.value+=dt
    film.wet.value=Math.max(wx.rain*.66,film.wet.value-dt*.084)
    wash.visible=film.wet.value>.01
    impactCooldown-=dt
+   if(activeSpray===0&&wx.gale<=.24){
+     if(foam.count)foam.count=0
+     return
+   }
    if(wx.gale>.24){
      boat.updateMatrixWorld(true)
      let best=-Infinity,bx=0,bz=0
@@ -167,13 +180,17 @@ export function climate(scene,boat,toast){
    for(const p of spray){
      if(p.age>1.23)continue
      const a=p.age+=dt,h=a*(p.v-4.9*a),x=p.x+p.dx*a,z=p.z+p.dz*a
-     if(h<0&&(Math.abs(x)>1.94||Math.abs(z)>5.3||a>p.v/9.8+.17))continue
+     if(h<0&&(Math.abs(x)>1.94||Math.abs(z)>5.3||a>p.v/9.8+.17)){
+       p.age=3
+       continue
+     }
      drop.position.set(x,1.79+Math.max(h,0),z)
      drop.scale.set(p.r,h>0?p.r*1.87:.012,p.r*(h>0?1:2.5))
      drop.updateMatrix()
      foam.setMatrixAt(n++,drop.matrix)
    }
-   foam.count=n;foam.instanceMatrix.needsUpdate=true
+   activeSpray=foam.count=n
+   if(n)foam.instanceMatrix.needsUpdate=true
  }
  const gray=new T.Color(0x8295a5),dark=new T.Color(0x354956),fog=new T.Color(0xbbced4)
  function update(dt,t,camera,sun,ambient,sound){
@@ -190,7 +207,7 @@ export function climate(scene,boat,toast){
    uniforms.clock.value=t
    uniforms.gust.value+=dt*(4.1+7.7*wx.gale+Math.sin(t*1.7))
    uniforms.strength.value=wx.rain
-   drops.setDrawRange(0,2*Math.floor(count*wx.rain))
+   updateRainRange()
    scene.fog.density=.00255+.0045*wx.rain+.003*wx.gale+.036*wx.mist
    scene.fog.color.lerp(gray,wx.cover).lerp(dark,wx.gale).lerp(fog,wx.mist).addScalar(.22*wx.flash)
    sun.intensity=2.24*(1-.93*wx.cover)+1.6*wx.flash
@@ -199,5 +216,5 @@ export function climate(scene,boat,toast){
    ambient.color.lerp(gray,.44*wx.cover)
    breakWave(dt,t,sound)
  }
- return {cycleMode,evolve,update}
+ return {cycleMode,evolve,update,setEffects}
 }

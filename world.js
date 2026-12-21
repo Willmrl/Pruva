@@ -92,6 +92,10 @@ function tower(b,x,y,z){
   b.add(new T.TorusGeometry(3.36,.049,5,24),iron,x,y+23.96,z,1,1,1,Math.PI/2)
   for(let i=0;i<4;i++) b.box(iron,x,y+4+i*4,z+3.42-i*.28,.72,1.45,.25)
 }
+function lock(mesh){
+  mesh.updateMatrix()
+  mesh.matrixAutoUpdate=false
+}
 function buildIsland(scene,[x,z,r,peak,name],index){
   // A smooth sandy fringe and a flatter upper terrace leave continuous routes inland.
   const h=Math.min(peak,r*.3)
@@ -182,9 +186,12 @@ function buildIsland(scene,[x,z,r,peak,name],index){
     detail.rock(pick([0x629538,0x739f3a,0x678e48]),p.x,y,p.z,size*1.3,size*1.55,size)
     if(i%3===0)detail.rock(pick([0xffba1f,0xffedce,0xe7829e]),p.x,y+size*1.36,p.z,.076,.089,.081)
   }
+  island.mesh=b.mesh()
   island.detail=detail.mesh()
   island.detail.castShadow=false
-  scene.add(b.mesh(),island.detail)
+  lock(island.mesh)
+  lock(island.detail)
+  scene.add(island.mesh,island.detail)
 }
 function harbour(scene){
   const b=kit()
@@ -196,7 +203,9 @@ function harbour(scene){
     b.rock(pick([0xd3b890,0xb5a089,0xcdb396]),x,5+18*Math.sin(angle),z,5.45,6.4,7.8,.5*Math.sin(i),i*.81,angle*.15)
     if(i%2===0) tree(b,x,9+18*Math.sin(angle),z,random(3,6))
   }
-  scene.add(b.mesh())
+  const mesh=b.mesh()
+  lock(mesh)
+  scene.add(mesh)
 }
 export function createWorld(scene){
   ;[...marks,...islets].forEach((data,i)=>buildIsland(scene,data,i))
@@ -212,7 +221,8 @@ export function createWorld(scene){
     solid(-190+5.8*s,-186,1.42,.94,21,23.46)
   }
   solid(-190,-184,2.32,2.32,21,21.65,true)
-  const campLight=new T.PointLight(0xff8c36,8,10)
+  const campLight=new T.PointLight(0xff8c36,0,10)
+  campLight.visible=true
   campLight.position.set(-190,22.54,-184)
   scene.add(campLight)
   const distant=kit()
@@ -277,17 +287,16 @@ export function createWorld(scene){
     yachts.push(yacht)
     obstacles.push({x,z,w:3+Math.abs(Math.sin(angle))*5,d:3+Math.abs(Math.cos(angle))*5})
   }
-  const flock=[]
   const wing=new T.BoxGeometry(1.18,.075,.34).translate(.59,0,0)
   const wingPaint=new T.MeshStandardMaterial({color:0xfff9ed})
-  for(let i=0;i<22;i++){
-    const bird=new T.Group()
-    const l=new T.Mesh(wing,wingPaint),r=l.clone()
-    r.rotation.y=Math.PI
-    bird.add(l,r)
-    scene.add(bird)
-    flock.push(bird)
-  }
+  const flockMesh=new T.InstancedMesh(wing,wingPaint,44)
+  flockMesh.frustumCulled=false
+  flockMesh.instanceMatrix.setUsage(T.DynamicDrawUsage)
+  scene.add(flockMesh)
+  flockMesh.updateMatrixWorld()
+  const wingPose=new T.Object3D()
+  scene.userData.islands=land
+  scene.userData.mirrorCull=[...land.map(a=>a.detail),flockMesh]
   const halo=document.createElement('canvas')
   halo.width=halo.height=128
   const ctx=halo.getContext('2d')
@@ -312,15 +321,29 @@ export function createWorld(scene){
     light(tower.x,h+24.7,tower.z+2.1,19)
   }
   for(const s of [-1,1])for(let i=0;i<2;i++)light(-50+s*(i?13:3.61),4.83,i?-59.5:-61.5,5)
-  return (t,dusk,camera)=>{
+  let range=800,detailRange=68
+  function setViewDistance(level){
+    range={near:500,medium:800,far:1200}[level]
+    detailRange={near:40,medium:68,far:105}[level]
+  }
+  function update(t,dusk,camera){
+    const {x,z}=camera.position
+    const limit=range/(1+wx.mist*range/80)
+    const detail=detailRange*(1-.65*wx.mist)
+    for(const a of land){
+      const d2=(x-a.x)**2+(z-a.z)**2
+      a.mesh.visible=d2<(limit+a.r)**2
+      a.detail.visible=d2<(detail+a.r)**2
+    }
+    for(const a of scene.userData.staticMeshes){
+      a.mesh.visible=(x-a.x)**2+(z-a.z)**2<(limit+a.r)**2
+    }
     radarBox.visible=!unlocked()
-    campLight.intensity=7+2*Math.sin(t*9)+Math.sin(t*15)
-    campLight.visible=campLight.position.distanceToSquared(camera.position)<1800
+    campLight.intensity=campLight.position.distanceToSquared(camera.position)<1800?7+2*Math.sin(t*9)+Math.sin(t*15):0
     scene.userData.updateRoom(camera.position)
     // The decorative horizon must never turn into a navigable mountain range.
     mountains.position.set(camera.position.x,0,camera.position.z)
     cloud.position.copy(mountains.position)
-    for(const a of land)a.detail.visible=Math.hypot(camera.position.x-a.x,camera.position.z-a.z)<a.r+68
     lights.forEach((l,i)=>l.material.opacity=Math.max(dusk,wx.gale,wx.mist)*Math.exp(-wx.mist*l.position.distanceTo(camera.position)*.021)*(i<3?.95+.44*Math.sin(2*t+i):.74))
     cloud.material.emissive.setRGB(.32+.36*dusk,.27-.12*dusk,.18-.066*dusk)
     mountains.material.color.setRGB(.42-.056*dusk,.68-.49*dusk,.82-.61*dusk)
@@ -329,45 +352,73 @@ export function createWorld(scene){
     for(const mill of mills)mill.rotation.z=t*.48
     cloud.rotation.y=t*.001
     yachts.forEach((m,i)=>{
+      if((x-m.position.x)**2+(z-m.position.z)**2>600*600)return
       m.rotation.z=.064*Math.cos(1.33*t+i)
       m.position.y=waterLevel(m.position.x,m.position.z,t)*.84
     })
     buoys.forEach((m,i)=>{
+      if((x-m.position.x)**2+(z-m.position.z)**2>600*600)return
       m.position.y=waterLevel(m.position.x,m.position.z,t)
       m.rotation.z=.12*Math.cos(t*2+i*3)
     })
-    flock.forEach((m,i)=>{
-      m.visible=wx.rain<.5
+    flockMesh.visible=wx.rain<.5
+    if(!flockMesh.visible)return
+    for(let i=0;i<22;i++){
       const a=t*.19+i*3.92
-      m.position.set(Math.cos(a)*(28+i*2)+6, 12+i*.86+Math.sin(a*4),-55+Math.sin(a)*34)
-      m.rotation.y=-a
-      for(const w of m.children) w.rotation.z=.22+.38*Math.sin(t*4+i)*Math.max(0,Math.sin(t*.82+i))
-    })
+      wingPose.position.set(Math.cos(a)*(28+i*2)+6,12+i*.86+Math.sin(a*4),-55+Math.sin(a)*34)
+      const flap=.22+.38*Math.sin(t*4+i)*Math.max(0,Math.sin(t*.82+i))
+      for(let side=0;side<2;side++){
+        wingPose.rotation.set(0,side*Math.PI-a,flap)
+        wingPose.updateMatrix()
+        flockMesh.setMatrixAt(i*2+side,wingPose.matrix)
+      }
+    }
+    flockMesh.instanceMatrix.needsUpdate=true
   }
+  return {update,setViewDistance}
 }
 // Rasterise the same 64-sided rings used to build the sand mesh.
 // Red: distance from waterline, green: beach elevation, blue: shallow shelf.
 export const coastSize=1024
 export function shoreline(){
-  const n=2048, data=new Uint8Array(n*n*4)
+  const n=1024, data=new Uint8Array(n*n*4)
   const texture=new T.DataTexture(data,n,n)
   texture.magFilter=texture.minFilter=T.LinearFilter
   const center=new T.Vector2(Infinity,Infinity)
   function update({x,z}){
     if(Math.max(Math.abs(x-center.x),Math.abs(z-center.y))<280)return
+    const sx=Math.round(x)-center.x,sz=Math.round(z)-center.y
     center.set(Math.round(x),Math.round(z))
-    data.fill(0)
+    // Whole-texel shifts preserve the overlap. Clear and redraw only fresh strips.
+    let rowStart=0,rowEnd=0,colStart=0,colEnd=n
+    if(Math.abs(sx)<n&&Math.abs(sz)<n){
+      const offset=4*(sz*n+sx)
+      data.copyWithin(Math.max(0,-offset),Math.max(0,offset))
+      rowStart=Math.max(0,-sz)
+      rowEnd=Math.min(n,n-sz)
+      colStart=sx>0?n-sx:0
+      colEnd=sx>0?n:-sx
+      data.fill(0,0,4*n*rowStart)
+      data.fill(0,4*n*rowEnd)
+      if(sx)for(let j=rowStart;j<rowEnd;j++)data.fill(0,4*(j*n+colStart),4*(j*n+colEnd))
+    }else data.fill(0)
     for(const island of land){
       const r=island.r*1.21+60
       const cx=island.x-center.x,cz=island.z-center.y
       if(Math.max(Math.abs(cx),Math.abs(cz))>512+r)continue
       const ring=Array.from({length:65},(_,i)=>island.radius(i*tau/64))
-      const xmin=Math.max(0,Math.floor(2*(cx-r)+1024)),xmax=Math.min(n,2*(cx+r)+1024)
-      for(let j=Math.max(0,Math.floor(2*(cz-r)+1024));j<Math.min(n,2*(cz+r)+1024);j++){
-        const dz=(j-1023.5)*.5-cz
-        for(let i=xmin;i<xmax;i++){
-          const dx=(i-1023.5)*.5-cx,d=Math.sqrt(dx*dx+dz*dz)
-          if(d>r)continue
+      const xmin=Math.max(0,Math.floor(cx-r+512)),xmax=Math.min(n,Math.ceil(cx+r+512))
+      const jmin=Math.max(0,Math.floor(cz-r+512)),jmax=Math.min(n,Math.ceil(cz+r+512))
+      const r2=r*r
+      for(let j=jmin;j<jmax;j++){
+        const retained=j>=rowStart&&j<rowEnd
+        const start=retained?Math.max(xmin,colStart):xmin
+        const end=retained?Math.min(xmax,colEnd):xmax
+        const dz=j-511.5-cz
+        for(let i=start;i<end;i++){
+          const dx=i-511.5-cx,d2=dx*dx+dz*dz
+          if(d2>r2)continue
+          const d=Math.sqrt(d2)
           const u=(Math.atan2(dx,dz)*64/tau+64)%64,k=Math.floor(u)
           const radius=ring[k]+(ring[k+1]-ring[k])*(u-k)
           const q=d/radius, gap=d-radius*.9946

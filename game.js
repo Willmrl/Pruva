@@ -10,14 +10,13 @@ import {seaScene,wake,height} from './ocean.js'
 import {hud,chart,el,toast} from './hud.js'
 
 const renderer=new T.WebGLRenderer({canvas:el('sea'),antialias:true,powerPreference:'high-performance'})
-renderer.shadowMap.enabled=true
-renderer.shadowMap.type=T.PCFSoftShadowMap
+renderer.shadowMap.autoUpdate=false
 const scene=new T.Scene()
+// A fixed root lets Three.js skip world transforms on locked scenery.
+scene.matrixAutoUpdate=false
 scene.fog=new T.FogExp2(0xcfeaf5,.00255)
 const camera=new T.PerspectiveCamera(51,1,.16,2100)
 const sun=new T.DirectionalLight(0xffecd2,2.24)
-sun.castShadow=true
-sun.shadow.mapSize.set(2048,2048)
 Object.assign(sun.shadow.camera,{left:-55,right:55,top:55,bottom:-55,near:5,far:280})
 sun.shadow.normalBias=.028
 sun.shadow.bias=-.00017
@@ -26,20 +25,23 @@ scene.add(sun,sun.target,ambient)
 let evening=false,dusk=0
 function changeLight(){
   evening=!evening
+  renderer.shadowMap.needsUpdate=true
   el('light').setAttribute('aria-pressed',String(evening))
   el('light').setAttribute('aria-label',evening?'Gündüz':'Gün batımı')
   toast(evening?'Gün batımı':'Gündüz')
 }
 el('light').onclick=changeLight
+const sunOffset=V()
 const warmSky=new T.Color(0xffad88),warmLight=new T.Color(0xff9046),purple=new T.Color(0xb3acf9)
 function lighting(dt){
+  if(Math.abs(dusk-Number(evening))>.001)renderer.shadowMap.needsUpdate=true
   dusk=damp(dusk,Number(evening),2.1,dt)
   scene.fog.color.set(0xcfeaf5).lerp(warmSky,dusk)
   ambient.color.set(0xd4edff).lerp(purple,dusk)
   ambient.intensity=1.83-1.1*dusk
   ambient.groundColor.set(0xa1bccc).lerp(purple,dusk)
   sun.color.set(0xffecd2).lerp(warmLight,dusk)
-  sun.position.copy(sun.target.position).add(V(-70+dusk*88,112-dusk*74,43-132*dusk))
+  sun.position.copy(sun.target.position).add(sunOffset.set(-70+dusk*88,112-dusk*74,43-132*dusk))
 }
 const environment=createWorld(scene)
 const {boat,animate}=buildBoat()
@@ -48,7 +50,7 @@ const skySystem=climate(scene,boat,toast)
 const sternLamp = new T.PointLight(0xffb156,0,6,1.3)
 sternLamp.position.set(0,3.98,2.77)
 boat.add(sternLamp)
-const drawSea=seaScene(scene,renderer)
+const sea=seaScene(scene,renderer)
 const foam=wake(scene)
 const spawn={x:-50,z:-29.32,v:0,yaw:Math.PI,rudder:0,turn:0}
 const limit=el('limit')
@@ -68,10 +70,11 @@ const keys=new Set()
 const damp=T.MathUtils.damp,clamp=T.MathUtils.clamp
 let mode=1,orbit=0,tilt=0,zoom=1,t=0,paused=false,mapOpen=false,drag=null
 let elapsed=0,lastImpact=-2
-const canvas=el('sea')
+const canvas=el('sea'),rodButton=el('rod'),hudElement=el('hud')
 const player=explorer(scene,boat,state,keys,beep,stepSound)
 const fishing=setupFishing(scene,player,keys,beep)
 function refreshMode(){
+  renderer.shadowMap.needsUpdate=true
   const walking=player.active
   keys.clear()
   drag=null
@@ -146,16 +149,91 @@ cast.onclick=e=>{
   }
 }
 const cameras=['Takip kamerası','Köprüüstü','Kuş bakışı']
+const presets={
+  low:{res:'low',shadows:'off',reflection:'off',ocean:'low',effects:'low',distance:'near'},
+  medium:{res:'medium',shadows:'medium',reflection:'medium',ocean:'medium',effects:'medium',distance:'medium'},
+  high:{res:'high',shadows:'high',reflection:'high',ocean:'high',effects:'high',distance:'far'}
+}
+const resolutions={
+  low:{dpr:.85,maxPx:1_000_000},medium:{dpr:1.1,maxPx:1_600_000},
+  high:{dpr:1.35,maxPx:2_300_000},native:{dpr:1.65,maxPx:3_100_000}
+}
+const shadows={
+  low:{type:T.BasicShadowMap,size:512,interval:3},
+  medium:{type:T.PCFShadowMap,size:1024,interval:2},
+  high:{type:T.PCFShadowMap,size:2048,interval:2}
+}
+const graphicsKey='pruva.graphics.v1',preset=el('gfxPreset')
+const controls={res:el('gfxRes'),shadows:el('gfxShadows'),reflection:el('gfxReflection'),
+  ocean:el('gfxOcean'),effects:el('gfxEffects'),distance:el('gfxDistance')}
+const fields=Object.keys(controls)
+let graphics={...presets.medium},shadowInterval=2,texelSize=110/1024,frameIndex=0,redraw=false
+try{
+  const saved=JSON.parse(localStorage.getItem(graphicsKey))
+  if(fields.every(k=>Array.from(controls[k].options).some(o=>o.value===saved?.[k]))){
+    for(const k of fields)graphics[k]=saved[k]
+  }
+}catch{}
+function setShadows(level){
+  const cfg=shadows[level],map=renderer.shadowMap
+  const changed=map.enabled!==!!cfg||(cfg&&map.type!==cfg.type)
+  map.enabled=sun.castShadow=!!cfg
+  if(cfg){
+    map.type=cfg.type
+    shadowInterval=cfg.interval
+    texelSize=110/cfg.size
+    if(sun.shadow.mapSize.x!==cfg.size){
+      sun.shadow.map?.dispose()
+      sun.shadow.map=null
+      sun.shadow.mapSize.set(cfg.size,cfg.size)
+    }
+  }
+  if(changed)scene.traverse(object=>{
+    const material=object.material
+    if(Array.isArray(material)){
+      for(const m of material)m.needsUpdate=true
+    }else if(material)material.needsUpdate=true
+  })
+  map.needsUpdate=true
+}
+function applyGraphics(save=true){
+  for(const k of fields)controls[k].value=graphics[k]
+  preset.value=Object.keys(presets).find(p=>fields.every(k=>presets[p][k]===graphics[k]))||'custom'
+  setShadows(graphics.shadows)
+  sea.setOceanDetail(graphics.ocean)
+  foam.setEffects(graphics.effects)
+  skySystem.setEffects(graphics.effects)
+  environment.setViewDistance(graphics.distance)
+  resize()
+  if(save){
+    try{localStorage.setItem(graphicsKey,JSON.stringify(graphics))}catch{}
+  }
+}
+preset.onchange=()=>{
+  if(preset.value==='custom')return
+  graphics={...presets[preset.value]}
+  applyGraphics()
+}
+for(const k of fields)controls[k].onchange=()=>{
+  graphics[k]=controls[k].value
+  applyGraphics()
+}
 function resize(){
-  renderer.setPixelRatio(Math.min(devicePixelRatio,1.65,Math.sqrt(3100000/(innerWidth*innerHeight))))
-  renderer.setSize(innerWidth,innerHeight,false)
+  const cfg=resolutions[graphics.res]
+  const ratio=Math.min(devicePixelRatio,cfg.dpr,Math.sqrt(cfg.maxPx/(innerWidth*innerHeight)))
+  if(renderer.getPixelRatio()!==ratio)renderer.setPixelRatio(ratio)
+  if(canvas.width!==Math.floor(innerWidth*ratio)||canvas.height!==Math.floor(innerHeight*ratio)){
+    renderer.setSize(innerWidth,innerHeight,false)
+  }
+  sea.setReflection(graphics.reflection)
   camera.aspect=innerWidth/innerHeight
   camera.fov=player.active?72:mode===1?65:51
   camera.near=.065
   camera.updateProjectionMatrix()
+  redraw=true
 }
 window.addEventListener('resize',resize)
-resize()
+applyGraphics(false)
 
 // The bow, midship and stern are tested independently so a glancing impact can slide.
 function collide(){
@@ -259,11 +337,12 @@ function pose(dt){
   if(player.active){
     player.update(dt,t,camera,false,fishing.active)
     fishing.update(dt,t,state,camera)
-    el('rod').hidden=!player.canFish
-    el('jump').hidden=el('hud').dataset.location==='tower'
+    const hideRod=!player.canFish,hideJump=hudElement.dataset.location==='tower'
+    if(rodButton.hidden!==hideRod)rodButton.hidden=hideRod
+    if(jumpBtn.hidden!==hideJump)jumpBtn.hidden=hideJump
   }
   const focus=player.active?camera.position:boat.position
-  sun.target.position.copy(focus)
+  sun.target.position.copy(focus).divideScalar(texelSize).round().multiplyScalar(texelSize)
   lighting(dt)
   sternLamp.intensity=6*Math.max(dusk,wx.mist,wx.gale)
 }
@@ -406,9 +485,11 @@ function overlay(which){
 function changeCamera(){
   if(player.active){
     if(fishing.active){toast('Olta eldeyken birinci şahıs aktif');return}
+    renderer.shadowMap.needsUpdate=true
     player.toggleCamera()
     return
   }
+  renderer.shadowMap.needsUpdate=true
   mode=(mode+1)%3
   zoom=1;orbit=0;tilt=0
   resize()
@@ -431,6 +512,7 @@ el('restart').onclick=()=>{
 const arrows={ArrowUp:'KeyW',ArrowDown:'KeyS',ArrowLeft:'KeyA',ArrowRight:'KeyD'}
 const drive=['KeyW','KeyA','KeyS','KeyD','Space']
 window.addEventListener('keydown',e=>{
+  if(e.target.tagName==='SELECT'&&e.key!=='Escape')return
   if(e.target===limit){
     if(e.key==='Enter'){e.preventDefault();overlay()}
     else if(e.key==='Escape'){limit.value=state.maxKnots;overlay()}
@@ -550,7 +632,16 @@ const clock=new T.Clock()
 function frame(){
   requestAnimationFrame(frame)
   const dt=Math.min(.1,clock.getDelta())
-  if(paused)return
+  if(paused&&!redraw)return
+  redraw=false
+  if(!paused)advance(dt)
+  environment.update(t,dusk,camera)
+  sea.render(camera,t,state,foam.mesh,dusk)
+  fishing.draw(renderer,dusk)
+  if(!paused)hud(player.active?player.view:state)
+}
+function advance(dt){
+  if(renderer.shadowMap.enabled&&++frameIndex%shadowInterval===0)renderer.shadowMap.needsUpdate=true
   t+=dt
   skySystem.evolve(dt)
   elapsed+=dt
@@ -564,7 +655,6 @@ function frame(){
   }
   pose(dt)
   skySystem.update(dt,t,camera,sun,ambient,stepSound)
-  environment(t,dusk,camera)
   foam.update(dt,t,state,camera.position)
   if(audio){
     const power=Math.min(1,Math.abs(state.v)/16)
@@ -575,9 +665,5 @@ function frame(){
     seaFilter.frequency.setTargetAtTime(610+power*1590+1080*rush+2600*wx.rain,audio.currentTime,.16)
     wind.gain.setTargetAtTime(.125+power*.32+.18*rush+wx.rain*.16+wx.gale*.15-.07*wx.mist,audio.currentTime,.12)
   }
-  drawSea(camera,t,state,foam.mesh,dusk)
-  fishing.draw(renderer,dusk)
-  hud(player.active?player.view:state)
-
 }
 frame()

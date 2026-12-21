@@ -9,7 +9,7 @@ export function random(low = 0, high = 1) {
   return low + (high - low) * seed / 4294967296
 }
 export const pick = list => list[Math.floor(random(0,list.length))]
-const finish = new T.MeshStandardMaterial({vertexColors:true, flatShading:true, roughness:0.86, side:T.DoubleSide})
+export const finish = new T.MeshStandardMaterial({vertexColors:true, flatShading:true, roughness:0.86, side:T.DoubleSide})
 const cube = new T.BoxGeometry()
 const stone = new T.DodecahedronGeometry(1)
 const tube = new T.CylinderGeometry(1,1,1,12)

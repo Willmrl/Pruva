@@ -1,4 +1,5 @@
 import * as T from 'three'
+import {finish} from './mesh.js'
 import blocks from './models/fener.json'
 import hits from './models/fener-hits.json'
 import islets from './models/islets.json'
@@ -11,7 +12,7 @@ export function waterfront(scene){
     const register={branch:solidCapsule,box:solid,round:solidCyl,leaf:solidEllipsoid,deck:platform}[kind]
     register(...args)
   }
-  const finish=new T.MeshStandardMaterial({vertexColors:true,flatShading:true,side:T.DoubleSide,roughness:.86})
+  const staticMeshes=scene.userData.staticMeshes=[]
   // A single local light for the occupied interior.
   const lamp=new T.PointLight(0xffdcac,0,6.6,1.5)
   scene.add(lamp)
@@ -38,6 +39,15 @@ export function waterfront(scene){
     model.position.set(x,y,z)
     model.name=name
     model.castShadow=model.receiveShadow=true
+    if(name!=='Meltem'){
+      model.updateMatrix()
+      model.matrixAutoUpdate=false
+      if(name!=='Radar'){
+        g.computeBoundingSphere()
+        const {center,radius}=g.boundingSphere
+        staticMeshes.push({mesh:model,x:x+center.x,z:z+center.z,r:radius})
+      }
+    }
     scene.add(model)
     if(i>=houses.length)return
     platform(x,z,8.4,6.4,y+.069,'wood')

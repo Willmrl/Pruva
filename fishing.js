@@ -102,7 +102,9 @@ export function setupFishing(scene,player,keys,beep){
   const target=V(),launch=V(),end=V(),origin=V(),forward=V(),side=V(),tip=V()
   const eye=V()
   const meter=el('meter')
-  const hint=el('fishHint')
+  const hint=el('fishHint'),castText=el('castText'),fill=el('fill'),panel=el('fishing')
+  const cancel=el('cancel'),station=el('station'),rodLabel=el('rodLabel'),hud=el('hud')
+  let lastScale
   function change(next){
     phase=next
     age=0
@@ -111,15 +113,17 @@ export function setupFishing(scene,player,keys,beep){
       charge=stress=0
       pulling=false
     }
-    el('fishing').dataset.phase=phase
-    el('cancel').hidden=['ready','won','lost'].includes(phase)
+    if(panel.dataset.phase!==phase)panel.dataset.phase=phase
+    const hidden=['ready','won','lost'].includes(phase)
+    if(cancel.hidden!==hidden)cancel.hidden=hidden
   }
   function toggle(enabled){
     active=enabled
     gear.visible=enabled
-    el('hud').classList.toggle('casting',enabled)
-    el('station').hidden=!enabled
-    el('rodLabel').textContent=enabled?'Oltayı kaldır':'Oltayı al'
+    if(hud.classList.contains('casting')!==enabled)hud.classList.toggle('casting',enabled)
+    if(station.hidden!==!enabled)station.hidden=!enabled
+    const label=enabled?'Oltayı kaldır':'Oltayı al'
+    if(rodLabel.textContent!==label)rodLabel.textContent=label
     angle=.31
     bend=0
     change('ready')
@@ -322,11 +326,16 @@ export function setupFishing(scene,player,keys,beep){
       button='Tekrar at'
     }
     if(phase==='lost'){text=title;button='Tekrar at'}
-    hint.textContent=text
-    el('castText').textContent=button
-    meter.hidden=value===null
-    el('fill').style.transform='scaleX('+clamp(value||0,0,1)+')'
-    el('fishing').classList.toggle('danger',phase==='fight'&&(pulling||stress>.74))
+    if(hint.textContent!==text)hint.textContent=text
+    if(castText.textContent!==button)castText.textContent=button
+    if(meter.hidden!==(value===null))meter.hidden=value===null
+    const scale=clamp(value||0,0,1)
+    if(lastScale!==scale){
+      fill.style.transform='scaleX('+scale+')'
+      lastScale=scale
+    }
+    const danger=phase==='fight'&&(pulling||stress>.74)
+    if(panel.classList.contains('danger')!==danger)panel.classList.toggle('danger',danger)
   }
   function update(dt,t,state,camera){
     if(!active)return

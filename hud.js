@@ -3,6 +3,9 @@ import {land,marks,seaBounds} from './world.js'
 import {tau} from './mesh.js'
 export const el=id=>document.getElementById(id)
 const white='#f7fcff',amber='#ffcf6b',navy='#07293f'
+const place=el('place'),cash=el('cash'),notice=el('notice')
+const face=document.createElement('canvas')
+face.width=face.height=440
 const dial=el('speed').getContext('2d')
 const compass=el('compass').getContext('2d')
 const small=el('chart').getContext('2d'),large=el('atlas').getContext('2d')
@@ -40,14 +43,12 @@ function base(c){
   circle(c,105,'#efffffab',1.4)
   circle(c,100,'#d8faff33',1)
 }
-function gauge({v,rudder,maxKnots}){
-  const top=Math.max(32,Math.ceil(maxKnots/4)*4)
-  const c=dial
+const start=.76*Math.PI,span=1.48*Math.PI
+let dialLimit,lastKnots,lastRudder,lastSign,lastReverse
+function drawFace(top){
+  const c=face.getContext('2d')
   base(c)
-  const knots=Math.abs(v)*1.94384
-  const start=.76*Math.PI, span=1.48*Math.PI
   circle(c,86,'#6998a7a0',5,start,start+span)
-  circle(c,86,amber,5,start,start+span*Math.min(1,knots/top))
   for(let i=0;i<=32;i++){
     const a=start+i*span/32
     const x=Math.cos(a),y=Math.sin(a)
@@ -55,14 +56,41 @@ function gauge({v,rudder,maxKnots}){
     line(c,x*80,y*80,x*(major?71:76),y*(major?71:76),major?white:'#aec8d8',major?2:1)
     if(i%8===0) label(c,i*top/32,x*61,y*61,11)
   }
-  label(c,knots.toFixed(1).replace('.',','),0,-3,knots>=99.95?34:44,white,700)
-  label(c,v<-.05?'GERİ · KN':'KNOT',0,27,12,amber,700)
   label(c,'DÜMEN',0,57,10,'#c9e4ed')
   line(c,-42,73,42,73,'#86abb5',2)
   line(c,0,68,0,78,white,1)
+}
+function gauge({v,rudder,maxKnots}){
+  const knots=Math.abs(v)*1.94384,rounded=Math.round(knots*10)
+  const sign=Math.sign(v),reverse=v<-.05
+  if(maxKnots===dialLimit&&rounded===lastKnots&&Math.abs(rudder-lastRudder)<=.004&&sign===lastSign&&reverse===lastReverse)return
+  const top=Math.max(32,Math.ceil(maxKnots/4)*4)
+  if(maxKnots!==dialLimit){
+    drawFace(top)
+    dialLimit=maxKnots
+  }
+  lastKnots=rounded
+  lastRudder=rudder
+  lastSign=sign
+  lastReverse=reverse
+  const c=dial
+  c.setTransform(2,0,0,2,220,220)
+  c.clearRect(-110,-110,220,220)
+  c.drawImage(face,-110,-110,220,220)
+  circle(c,86,amber,5,start,start+span*Math.min(1,knots/top))
+  label(c,(rounded/10).toFixed(1).replace('.',','),0,-3,rounded>=1000?34:44,white,700)
+  label(c,reverse?'GERİ · KN':'KNOT',0,27,12,amber,700)
   line(c,rudder*42,67,rudder*42,79,amber,5)
 }
+let headingYaw,headingX,headingZ,headingBoat,headingDeck
 function heading({yaw,x,z,boat,deck}){
+  if(headingBoat===!!boat&&headingDeck===deck&&Math.abs(yaw-headingYaw)<.0001&&
+    Math.abs(x-headingX)<.01&&Math.abs(z-headingZ)<.01)return
+  headingBoat=!!boat
+  headingDeck=deck
+  headingYaw=yaw
+  headingX=x
+  headingZ=z
   const c=compass
   c.setTransform(2,0,0,2,430,0)
   c.clearRect(-215,0,430,77)
@@ -107,7 +135,21 @@ function heading({yaw,x,z,boat,deck}){
   c.fill()
   label(c,String(Math.round(degrees)%360).padStart(3,'0')+'°',0,57,15)
 }
-export function chart(state,full=false,discovered=new Set()){
+let mapTime=-Infinity,mapX,mapZ,mapYaw,boatX,boatZ
+export function chart(state,full=false,discovered){
+  if(!full){
+    const now=performance.now()
+    if(now-mapTime<40)return
+    const {x,z,yaw,boat}=state
+    if(Math.abs(x-mapX)<.05&&Math.abs(z-mapZ)<.05&&Math.abs(yaw-mapYaw)<.001&&
+      boatX===boat?.x&&boatZ===boat?.z)return
+    mapTime=now
+    mapX=x
+    mapZ=z
+    mapYaw=yaw
+    boatX=boat?.x
+    boatZ=boat?.z
+  }
   const c=full?large:small
   const scale=full?304/seaBounds.radius:.65
   const cx=full?seaBounds.x:state.x,cz=full?seaBounds.z:state.z
@@ -158,7 +200,7 @@ export function chart(state,full=false,discovered=new Set()){
       if(title===marks[1][4]&&!unlocked())continue
       const px=(x-cx)*scale,pz=(z-cz)*scale
       const above=state.z>z+90 && state.z<z+750 && Math.abs(state.x-x)<970
-      label(c,title,px,pz+(above?-23:24),16,discovered.has(title)?amber:white)
+      label(c,title,px,pz+(above?-23:24),16,discovered?.has(title)?amber:white)
     }
     c.shadowBlur=0
   }else{
@@ -193,7 +235,7 @@ export function hud(state){
   if(!state.boat)gauge(state)
   heading(state)
   const wallet=balance()+' para'
-  if(el('cash').textContent!==wallet)el('cash').textContent=wallet
+  if(cash.textContent!==wallet)cash.textContent=wallet
   chart(state)
   if(state.boat)return
   let nearest=165,title='Açık Deniz'
@@ -201,12 +243,12 @@ export function hud(state){
     const distance=Math.hypot(state.x-x,state.z-z)
     if(distance<nearest){nearest=distance;title=name}
   }
-  if(el('place').textContent!==title) el('place').textContent=title
+  if(place.textContent!==title)place.textContent=title
 }
 let toastTimer
 export function toast(text){
   clearTimeout(toastTimer)
-  el('notice').textContent=text
-  el('notice').style.opacity=1
-  toastTimer=setTimeout(()=>el('notice').style.opacity=0,1800)
+  notice.textContent=text
+  notice.style.opacity=1
+  toastTimer=setTimeout(()=>notice.style.opacity=0,1800)
 }

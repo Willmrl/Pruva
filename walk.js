@@ -17,6 +17,8 @@ function wrapAngle(a){
 
 export function explorer(scene,boat,state,keys,beep,stepSound){
   const walker=createWalker(scene)
+  const placeLabel=el('place'),deckButton=el('deck'),returnLabel=el('returnLabel')
+  const status=el('hud').dataset
   const feet=V()
   const view={x:0,z:0,yaw:0,v:0,rudder:0,boat:state}
 
@@ -752,15 +754,18 @@ export function explorer(scene,boat,state,keys,beep,stepSound){
     // Update HUD labels & semantic state attributes
     const place=deck?'Kıç güvertesi':tower?'Fener balkonu':wet?'Yüzme':wading?nearest+' · Sığ su':nearest
     const range=Math.round(aboard())
-    el('place').textContent=deck?place:place+' · Tekne '+range+' m'
+    const title=deck?place:place+' · Tekne '+range+' m'
+    if(placeLabel.textContent!==title)placeLabel.textContent=title
     const action=interaction()
-    el('deck').hidden=!action
-    el('returnLabel').textContent=action
-    const hudEl=el('hud')
-    hudEl.dataset.location=deck?'deck':tower?'tower':wet?'sea':grounded?'land':'air'
-    hudEl.dataset.camera=effectiveThirdPerson?'tp':'fp'
-    hudEl.dataset.surface=surfaceKind
-    hudEl.dataset.posture=mantle?'mantle':tower?'tower':wet?'swim':!grounded?'air':crouch?'crouch':speed>5.2?'sprint':speed>.4?'walk':'idle'
+    if(deckButton.hidden!==!action)deckButton.hidden=!action
+    if(returnLabel.textContent!==action)returnLabel.textContent=action
+    const location=deck?'deck':tower?'tower':wet?'sea':grounded?'land':'air'
+    const cameraMode=effectiveThirdPerson?'tp':'fp'
+    const posture=mantle?'mantle':tower?'tower':wet?'swim':!grounded?'air':crouch?'crouch':speed>5.2?'sprint':speed>.4?'walk':'idle'
+    if(status.location!==location)status.location=location
+    if(status.camera!==cameraMode)status.camera=cameraMode
+    if(status.surface!==surfaceKind)status.surface=surfaceKind
+    if(status.posture!==posture)status.posture=posture
   }
 
   return {
