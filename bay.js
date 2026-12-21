@@ -46,7 +46,8 @@ export function village(b){
     const x=-50+side*19
     pine(b,x,surfaceAt(x,-74)-.4,-74,16)
   }
-  for(const [x,z,h] of [[-59,-94,13],[-38,-104,14],[-42,-116,15],[-62,-118,12]]){
+  for(const [x,z,h] of [[-59,-94,13],[-38,-104,14],[-42,-116,15],[-72,-128,12]]){
     pine(b,x,surfaceAt(x,z)-.45,z,h)
   }
 }
+

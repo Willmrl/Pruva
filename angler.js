@@ -1,5 +1,5 @@
 import * as T from 'three'
-import {kit,V,surface} from './mesh.js'
+import {kit,V} from './mesh.js'
 
 const navy=0x112535,ivory=0xfdf5ce
 const brass=0x899496,carbon=0x18293a,metal=0x91a9b7,teal=0x843e28
@@ -102,22 +102,4 @@ export function rodView(){
   }
   return {pose,draw}
 }
-export function createFish({back,fin,silver}){
-  const b=kit()
-  b.rock(silver,0,0,0,.445,.178,.114)
-  b.rock(back,0,.054,0,.428,.139,.119)
-  b.rock(silver,.013,-.029,0,.416,.103,.123)
-  b.rock(ivory,.05,-.097,0,.34,.073,.095)
-  const fins=surface()
-  const point=V(-.34,0,0)
-  for(const s of [-1,1]){
-    fins.tri(point,V(-.663,.195*s,0),V(-.563,0,0),fin)
-    fins.tri(V(.138,0,s*.117),V(-.077,-.113,s*.147),V(.007,.012,s*.134),fin)
-    b.rock(navy,.29,.022,.087*s,.041,.043,.032)
-    b.rock(ivory,.303,.036,.112*s,.013,.014,.012)
-    for(let i=0;i<6;i++) b.rock(back,.16-i*.071,.05,.111*s,.015,.047,.01,.13*s,0,-.25)
-  }
-  fins.tri(V(.105,.166,0),V(-.16,.291,0),V(-.288,.119,0),fin)
-  b.add(fins.geometry(),null,0,0,0)
-  return b.mesh()
-}
+

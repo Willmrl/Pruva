@@ -48,11 +48,13 @@ function outline(x,z,r,h,name){
   land.push(island)
   return {island,point}
 }
-function tree(b,x,y,z,h,bay=false){
+function tree(b,x,y,z,h,bay=false,grove=false){
   const slim=random()<.32
   const tint=pick(slim?[0x275e42,0x1b664e,0x204b3a]:[0x296851,0x397e50,0x527b3e,0x26604e,0x467548])
   const angle=slim?random(0,6):0
+  if(grove)return
   if(bay){
+    if((z < -114 && x > -73 && x < -41)||(x > -37 && z < -99 && z > -116)||(x < -71 && z < -91 && z > -112))return
     if(Math.hypot(x+55,z+107)>27 && Math.sin(x*7+z*11)>.15)pine(b,x,y,z,9+h*.64,slim)
     return
   }
@@ -144,7 +146,7 @@ function buildIsland(scene,[x,z,r,peak,name],index){
   }
   if(index===0)square(b,x,z,h)
   else if(index===4||index===9)windmill(b,scene,x-r*.2,z,h)
-  else if(!lighthouse&&r>=28)landmark(b,x,z,h,index)
+  else if(!lighthouse&&r>=28&&(index<11||index>14))landmark(b,x,z,h,index)
   // Keep the cardinal trails and the village square free of trunks and boulders.
   const blockedPath=p=>Math.abs(p.x-x)<2.55||Math.abs(p.z-z)<2.55||
     (index===0&&p.z>-92&&Math.abs(p.x+51)<21)
@@ -169,7 +171,7 @@ function buildIsland(scene,[x,z,r,peak,name],index){
     if(blockedPath(p)||dist<.2 || (town&&dist<.46))continue
     if(lighthouse&&Math.hypot(p.x-island.tower.x,p.z-island.tower.z)<7)continue
     if(r<20&&random()<.69)continue
-    tree(b,p.x,surfaceAt(p.x,p.z)-.26,p.z,random(.77,1.62)*Math.min(6.7,r*.144),index===0)
+    tree(b,p.x,surfaceAt(p.x,p.z)-.26,p.z,random(.77,1.62)*Math.min(6.7,r*.144),index===0,index>=11&&index<=14)
   }
   const detail=kit()
   for(let i=0;i<Math.floor(r*5);i++){
@@ -200,6 +202,7 @@ export function createWorld(scene){
   ;[...marks,...islets].forEach((data,i)=>buildIsland(scene,data,i))
   harbour(scene)
   waterfront(scene)
+  mills.push(scene.getObjectByName("Meltem"))
   const radarBox=scene.getObjectByName('Radar')
   solid(-63,-60.44,3.9,1.16,1.54,2.68)
   for(const [x,z] of [[-197,-192],[-190,-198],[-183,-194]])solid(x,z,4.32,4.6,21,23.6)
@@ -382,3 +385,5 @@ export function shoreline(){
   }
   return {texture,center,update}
 }
+
+

@@ -754,6 +754,7 @@ b.box(blue,0,-.6,.64,3.5,.09,.63)
 letters(b,'KIYI  /  BALIK',-.66,.64,.36)
 bake(b,-63,1.54,-60.44)
 
+exec(compile(open(os.path.join(SCRIPT_DIR,'ada.py'),encoding='utf8').read(),'ada.py','exec'))
 # Same local terrain and pier as the live simulation, kept separate from the game export.
 import numpy as np
 with open(os.path.join(SCRIPT_DIR,'coast.json')) as f: coast=json.load(f)
@@ -785,6 +786,7 @@ for screen in bpy.data.screens:
             view.region_3d.view_rotation=Euler((1.05,0,.39)).to_quaternion()
 bpy.ops.wm.save_as_mainfile(filepath=os.path.join(SCRIPT_DIR,'Fener-Koyu.blend'),compress=True)
 with open(os.path.join(MODELS_DIR,'fener.json'),'w') as out:json.dump(groups,out,separators=(',',':'))
+
 
 
 

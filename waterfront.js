@@ -1,10 +1,16 @@
 import * as T from 'three'
 import blocks from './models/fener.json'
-import {solid,platform} from './terrain.js'
+import hits from './models/fener-hits.json'
+import islets from './models/islets.json'
+import {solid,platform,solidCyl,solidEllipsoid,solidCapsule} from './terrain.js'
 
 const words=(s,Type)=>new Type(Uint8Array.from(atob(s),c=>c.charCodeAt(0)).buffer)
 export const houses=blocks.slice(0,7)
 export function waterfront(scene){
+  for(const [kind,...args] of hits.concat(islets[1])){
+    const register={branch:solidCapsule,box:solid,round:solidCyl,leaf:solidEllipsoid,deck:platform}[kind]
+    register(...args)
+  }
   const finish=new T.MeshStandardMaterial({vertexColors:true,flatShading:true,side:T.DoubleSide,roughness:.86})
   // A single local light for the occupied interior.
   const lamp=new T.PointLight(0xffdcac,0,6.6,1.5)
@@ -14,7 +20,7 @@ export function waterfront(scene){
     lamp.intensity=room?8*Math.min(1,(4.5-Math.abs(pos.z-room[3]))*.72):0
     if(room)lamp.position.set(room[1],room[2]+2.65,room[3]+.56)
   }
-  blocks.forEach(([name,x,y,z,parts],i)=>{
+  blocks.concat(islets[0]).forEach(([name,x,y,z,parts],i)=>{
     const pos=[],col=[],idx=[]
     for(const [rgb,coords,faces] of parts){
       const tint=new T.Color(rgb)
@@ -54,3 +60,5 @@ export function waterfront(scene){
     }
   })
 }
+
+

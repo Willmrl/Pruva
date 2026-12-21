@@ -160,6 +160,12 @@ h1{font-size:26px;font-weight:650;letter-spacing:-.5px;margin:0 0 18px}
 #weatherPanel{display:grid;grid-template-columns:1fr auto;gap:10px 4px;align-items:center;background:#103f53;padding:10px 12px;border-radius:12px;margin-bottom:8px;font-size:14px;font-weight:600}
 #weather{background:#062638;color:#ffcf6b;border:1px solid #80aaaf;padding:7px;border-radius:7px;font:inherit}
 #lightning{accent-color:#ffcf6b;width:16px;height:16px;margin:0}
+#hud #bag{width:min(355px,92vw);max-height:calc(100dvh - 158px);overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y;scrollbar-color:#447381 #082b40;padding:0 14px 10px;z-index:5}
+#bag small{display:block;position:sticky;top:0;background:#082b40;padding:13px 0;font-weight:700}
+#bag #species .row{min-height:47px;justify-content:flex-start;gap:9px;font-weight:600}
+#species canvas{width:66px;height:auto;flex-shrink:0;pointer-events:none}
+#species span{margin-left:auto;font-size:12px;text-align:right;color:#ffdc90}
+@media(max-width:440px){#species canvas{width:49px}#bag #species .row{font-size:13px}}
 </style></head>
 <body>
 <canvas id="sea" tabindex="0" aria-label="Pruva 3D gemi simülasyonu"></canvas>
@@ -225,3 +231,4 @@ h1{font-size:26px;font-weight:650;letter-spacing:-.5px;margin:0 0 18px}
 <button id="restart">Fener Koyu’na dön</button>
 </div></div>
 <script>/*GAME*/</script></body></html>
+

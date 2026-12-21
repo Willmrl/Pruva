@@ -4,20 +4,15 @@ import {height} from './ocean.js'
 import {obstacles} from './world.js'
 import {surfaceAt} from './terrain.js'
 import {el,toast} from './hud.js'
-import {rodView,createFish} from './angler.js'
+import {rodView} from './angler.js'
 
-const species=[
-  {name:'İstavrit', back:0x2581a1, silver:0xb1d8db, fin:0xf9cb40, min:.18, max:.51},
-  {name:'Çipura', back:0x556780, silver:0xe4d69e, fin:0xe8a533, min:.43, max:1.47},
-  {name:'Levrek', back:0x277366, silver:0xc6e5db, fin:0x549a8f, min:.76, max:3.46},
-  {name:'Mercan', back:0xc04b53, silver:0xffaca1, fin:0xf65b33, min:.51, max:2.72},
-  {name:'Palamut', back:0x194574, silver:0x82c5dc, fin:0x25598e, min:1.23, max:5.67}
-]
+import {species,createFish,portrait,rollFish} from './fish.js'
 const {clamp,damp}=T.MathUtils
 const kg=n=>n.toFixed(2).replace('.',',')+' kg'
 const storageKey='pruva.catch.v1'
 
-function recordBook(){
+function recordBook(fish){
+  const portraits=fish.map(portrait)
   const entries=species.map(()=>({count:0,best:0}))
   try{
     const saved=JSON.parse(localStorage.getItem(storageKey))
@@ -31,6 +26,7 @@ function recordBook(){
   }catch{}
   function display(){
     el('total').textContent=entries.reduce((n,row)=>n+row.count,0)
+    el('bag').querySelector('small').textContent='Keşfedilen türler · '+entries.filter(e=>e.count).length+' / '+species.length
     el('species').replaceChildren()
     entries.forEach((entry,i)=>{
       const row=document.createElement('div')
@@ -38,6 +34,7 @@ function recordBook(){
       row.textContent=species[i].name
       const best=document.createElement('span')
       best.textContent=entry.count?entry.count+' adet · '+kg(entry.best):'—'
+      row.prepend(portraits[i])
       row.append(best)
       el('species').append(row)
     })
@@ -98,7 +95,7 @@ export function setupFishing(scene,player,keys,beep){
     }
     spray.instanceMatrix.needsUpdate=true
   }
-  const remember=recordBook()
+  const remember=recordBook(fish)
   let active=false,phase='ready',age=0,charge=0,waiting=0
   let remaining=0,stress=0,held=false,angle=.42,bend=0,kind=0,weight=0
   let title='',pulling=false,lastTick=0
@@ -223,7 +220,7 @@ export function setupFishing(scene,player,keys,beep){
         break
       case 'wait':
         if(age>waiting){
-          kind=Math.floor(Math.random()*(charge>.55?5:4))
+          kind=rollFish(charge)
           const type=species[kind]
           weight=type.min+(type.max-type.min)*Math.random()
           change('bite')
@@ -285,10 +282,12 @@ export function setupFishing(scene,player,keys,beep){
     fish.forEach((m,i)=>{
       m.visible=i===kind && (success||phase==='fight')
       if(!m.visible)return
-      m.scale.setScalar((.64+Math.sqrt(weight)*.36)*(success?.8:1))
+      const size=.64+Math.sqrt(weight)*.36
+      m.scale.setScalar(success?Math.min(1.02,size*.8):size)
       m.position.copy(end)
-      m.position.y-=success?.27:.13
+      if(!success)m.position.y-=.13
       m.rotation.set(.27*Math.sin(t*13),-player.yaw+.32*Math.sin(t*9),success?1.28+.17*Math.sin(t*10):.24*Math.cos(t*7),'YXZ')
+      if(success)m.translateX(-.43*m.scale.x)
     })
     rings.forEach((ring,i)=>{
       ring.visible=wet||preview
@@ -358,3 +357,5 @@ export function setupFishing(scene,player,keys,beep){
     release:()=>{held=false;if(phase==='charge')change('ready')}
   }
 }
+
+
