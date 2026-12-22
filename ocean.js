@@ -41,7 +41,7 @@ function rippleMap(){
   return tex
 }
 
-export function seaScene(scene,renderer,hdrOutput,sunDirection){
+export function seaScene(scene,renderer,linearOutput,hdrBoost,sunDirection){
   const sunset={value:0},sunDir={value:sunDirection}
   const extremeOcean={value:0},extremeSky={value:0},mirroring={value:0}
   function setAtmosphere(level){
@@ -51,10 +51,10 @@ export function seaScene(scene,renderer,hdrOutput,sunDirection){
   const weather={value:new T.Vector4()},cloudiness={value:0},time={value:0},air={value:new T.Vector3()}
   const sky=new T.Mesh(new T.SphereGeometry(1400,32,24),new T.ShaderMaterial({
     side:T.BackSide,depthWrite:false,uniforms:{dusk:sunset,weather,cloudiness,windMap,time,air,
-      sunDir,hdrOutput,extremeSky,mirroring},
+      sunDir,linearOutput,hdrBoost,extremeSky,mirroring},
     vertexShader:`varying vec3 dir;
       void main(){dir=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
-    fragmentShader:`varying vec3 dir;uniform float dusk,cloudiness,time,hdrOutput,extremeSky,mirroring;
+    fragmentShader:`varying vec3 dir;uniform float dusk,cloudiness,time,linearOutput,hdrBoost,extremeSky,mirroring;
       uniform vec3 sunDir;
       uniform vec4 weather;
       uniform vec3 air;
@@ -110,13 +110,14 @@ export function seaScene(scene,renderer,hdrOutput,sunDirection){
           clearSky=mix(clearSky,storm,stormMix);
         }
         sunDisc*=1.-stormMix;
-        if(hdrOutput>.5){
+        if(hdrBoost>.5){
           clearSky=pow(clamp(clearSky,0.,1.),vec3(2.2));
           clearSky+=amber*(2.2*sunDisc)+weather.w*vec3(.9,1.,1.24);
         }else{
           clearSky+=amber*sunDisc+weather.w*.54;
+          if(linearOutput>.5)clearSky=pow(clamp(clearSky,0.,1.),vec3(2.2));
           // The mirror's sRGB framebuffer encodes linear shader output on write.
-          if(mirroring>.5)clearSky=sRGBTransferEOTF(vec4(clearSky,1.)).rgb;
+          else if(mirroring>.5)clearSky=sRGBTransferEOTF(vec4(clearSky,1.)).rgb;
         }
         gl_FragColor=vec4(clearSky,1.);
       }`
@@ -146,7 +147,7 @@ export function seaScene(scene,renderer,hdrOutput,sunDirection){
   const coast=shoreline()
   const mirrorProjection=new T.Matrix4()
   const material=new T.ShaderMaterial({
-    uniforms:{weather,cloudiness,windMap,air,sunDir,hdrOutput,extremeOcean,drive:{value:0},dusk:sunset,time,mirrorMap,mirrorMix,mirrorProjection:{value:mirrorProjection},
+    uniforms:{weather,cloudiness,windMap,air,sunDir,linearOutput,hdrBoost,extremeOcean,drive:{value:0},dusk:sunset,time,mirrorMap,mirrorMix,mirrorProjection:{value:mirrorProjection},
       coast:{value:coast.texture},coastCenter:{value:coast.center},size:{value:coastSize},boat:{value:new T.Vector4()}},
     vertexShader:`
       uniform float time,size,drive;
@@ -187,7 +188,7 @@ export function seaScene(scene,renderer,hdrOutput,sunDirection){
         gl_Position=projectionMatrix*viewMatrix*vec4(world,1.);
       }`,
     fragmentShader:`
-      uniform float time,size,dusk,drive,cloudiness,hdrOutput,extremeOcean;
+      uniform float time,size,dusk,drive,cloudiness,linearOutput,hdrBoost,extremeOcean;
       uniform vec3 sunDir;
       uniform vec4 weather;
       uniform vec3 air;
@@ -312,7 +313,7 @@ export function seaScene(scene,renderer,hdrOutput,sunDirection){
             waveGlitter=min(1.,.38*waveGlitter+1.38*peak*peak);
           }
           waveGlitter*=2.6*(1.-cloudiness);
-          if(hdrOutput<.5)color+=sunlight*waveGlitter;
+          if(hdrBoost<.5)color+=sunlight*waveGlitter;
         }
         if(nearWater>.001){
           // Retreating wash, a breaking front and a fine lace edge at the sand.
@@ -339,11 +340,14 @@ export function seaScene(scene,renderer,hdrOutput,sunDirection){
         float fogDensity=.0045*weather.x+.003*weather.y+.036*weather.z;
         float visibility=exp(-dist*dist*fogDensity*fogDensity);
         color=mix(air,color,visibility);
-        if(hdrOutput>.5){
+        if(hdrBoost>.5){
           color=pow(max(color,vec3(0.)),vec3(2.2));
           color+=sunlight*waveGlitter*visibility*distanceFade;
           color+=weather.w*vec3(.35,.49,.66)*visibility;
-        }else color+=weather.w*vec3(.18,.24,.3)*visibility;
+        }else{
+          color+=weather.w*vec3(.18,.24,.3)*visibility;
+          if(linearOutput>.5)color=pow(max(color,vec3(0.)),vec3(2.2));
+        }
         gl_FragColor=vec4(color,1.);
       }`
   })
@@ -392,9 +396,9 @@ export function seaScene(scene,renderer,hdrOutput,sunDirection){
     const {mirrorHide,mirrorCull,islands,staticMeshes}=scene.userData
     const {shadowMap,clippingPlanes}=renderer
     const {autoUpdate,needsUpdate}=shadowMap
-    const previous=renderer.getRenderTarget(),hdr=hdrOutput.value
+    const previous=renderer.getRenderTarget(),lin=linearOutput.value,hdr=hdrBoost.value
     try{
-      hdrOutput.value=0
+      linearOutput.value=hdrBoost.value=0
       mirroring.value=1
       hide(water)
       hide(effects)
@@ -408,7 +412,8 @@ export function seaScene(scene,renderer,hdrOutput,sunDirection){
       renderer.clippingPlanes=clipWater
       renderer.render(scene,mirror)
     }finally{
-      hdrOutput.value=hdr
+      linearOutput.value=lin
+      hdrBoost.value=hdr
       mirroring.value=0
       while(hidden.length){
         const visible=hidden.pop()

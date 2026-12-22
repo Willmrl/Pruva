@@ -163,9 +163,7 @@ h1{font-size:26px;font-weight:650;letter-spacing:-.5px;margin:0 0 18px}
 #graphicsPanel{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px 12px}
 #graphicsPanel h2{grid-column:1/-1;margin:0;font-size:15px;font-weight:650}
 #graphicsPanel label{display:grid;gap:4px;color:#d5eaf3;font-size:13px}
-#graphicsPanel label:is([for=gfxPreset],[for=gfxPost]){grid-column:1/-1;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:inherit;align-items:center}
-#graphicsPanel label[for=gfxPost]{padding-top:9px;border-top:1px solid #ffffff21}
-#graphicsPanel label[for=gfxPreset]{padding-bottom:9px;border-bottom:1px solid #ffffff21}
+#graphicsPanel label[for=gfxPreset]{grid-column:1/-1;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:inherit;align-items:center;padding-bottom:9px;border-bottom:1px solid #ffffff21}
 #graphicsPanel select{width:100%;min-width:0;padding:5px 7px;font-size:14px}
 @media(max-width:380px){#panel{padding:16px 12px}#graphicsPanel{gap:8px}#graphicsPanel select{font-size:13px;padding-inline:4px}}
 #lightning{accent-color:#ffcf6b;width:16px;height:16px;margin:0}
@@ -229,6 +227,7 @@ h1{font-size:26px;font-weight:650;letter-spacing:-.5px;margin:0 0 18px}
 <label for="gfxEffects">Efektler<select id="gfxEffects"><option value="low">Düşük</option><option value="medium">Orta</option><option value="high">Yüksek</option><option value="extreme">Aşırı yüksek</option></select></label>
 <label for="gfxDistance">Görüş mesafesi<select id="gfxDistance"><option value="near">Yakın</option><option value="medium">Orta</option><option value="far">Uzak</option><option value="extreme">Aşırı yüksek</option></select></label>
 <label for="gfxPost">Sinematik efektler<select id="gfxPost"><option value="off">Kapalı</option><option value="high">Yüksek</option><option value="extreme">Aşırı yüksek</option></select></label>
+<label for="gfxHdr">HDR<select id="gfxHdr"><option value="off">Kapalı</option><option value="on">Açık</option></select></label>
 </section>
 <label id="limitRow" for="limit"><span>Azami hız<small>1–500 knot · Normal 32</small></span><input id="limit" type="number" min="1" max="500" step="any" required inputmode="decimal" value="32"></label>
 <div class="row">Duraklat / Devam<kbd>Esc</kbd></div>

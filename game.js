@@ -49,11 +49,11 @@ const sunDir=V()
 const environment=createWorld(scene)
 const {boat,animate}=buildBoat()
 scene.add(boat)
-const skySystem=climate(scene,boat,toast,postfx.hdrOutput)
+const skySystem=climate(scene,boat,toast,postfx.linearOutput)
 const sternLamp = new T.PointLight(0xffb156,0,6,1.3)
 sternLamp.position.set(0,3.98,2.77)
 boat.add(sternLamp)
-const sea=seaScene(scene,renderer,postfx.hdrOutput,sunDir)
+const sea=seaScene(scene,renderer,postfx.linearOutput,postfx.hdrBoost,sunDir)
 const foam=wake(scene)
 const spawn={x:-50,z:-29.32,v:0,yaw:Math.PI,rudder:0,turn:0}
 const limit=el('limit')
@@ -153,10 +153,10 @@ cast.onclick=e=>{
 }
 const cameras=['Takip kamerası','Köprüüstü','Kuş bakışı']
 const presets={
-  low:{res:'low',shadows:'off',reflection:'off',ocean:'low',effects:'low',distance:'near',post:'off'},
-  medium:{res:'medium',shadows:'medium',reflection:'medium',ocean:'medium',effects:'medium',distance:'medium',post:'off'},
-  high:{res:'high',shadows:'high',reflection:'high',ocean:'high',effects:'high',distance:'far',post:'high'},
-  extreme:{res:'extreme',shadows:'extreme',reflection:'extreme',ocean:'extreme',effects:'extreme',distance:'extreme',post:'extreme'}
+  low:{res:'low',shadows:'off',reflection:'off',ocean:'low',effects:'low',distance:'near',post:'off',hdr:'off'},
+  medium:{res:'medium',shadows:'medium',reflection:'medium',ocean:'medium',effects:'medium',distance:'medium',post:'off',hdr:'off'},
+  high:{res:'high',shadows:'high',reflection:'high',ocean:'high',effects:'high',distance:'far',post:'high',hdr:'off'},
+  extreme:{res:'extreme',shadows:'extreme',reflection:'extreme',ocean:'extreme',effects:'extreme',distance:'extreme',post:'extreme',hdr:'on'}
 }
 const resolutions={
   low:{dpr:.85,maxPx:1_000_000},medium:{dpr:1.1,maxPx:1_600_000},
@@ -170,7 +170,7 @@ const shadows={
 }
 const graphicsKey='pruva.graphics.v1',preset=el('gfxPreset')
 const controls={res:el('gfxRes'),shadows:el('gfxShadows'),reflection:el('gfxReflection'),
-  ocean:el('gfxOcean'),effects:el('gfxEffects'),distance:el('gfxDistance'),post:el('gfxPost')}
+  ocean:el('gfxOcean'),effects:el('gfxEffects'),distance:el('gfxDistance'),post:el('gfxPost'),hdr:el('gfxHdr')}
 const fields=Object.keys(controls)
 let graphics={...presets.medium},shadowInterval=2,texelSize=1,frameIndex=0,redraw=false,migrated=false
 function validOption(key,value){
@@ -182,8 +182,12 @@ try{
     if(saved.res==='native'){saved.res='extreme';migrated=true}
     if(saved.ocean==='ultra'){saved.ocean='extreme';migrated=true}
     if(!validOption('post',saved.post)){
-      const extreme=fields.every(k=>k==='post'||saved[k]==='extreme')
+      const extreme=fields.every(k=>k==='post'||k==='hdr'||saved[k]==='extreme')
       saved.post=extreme?'extreme':(['high','extreme'].includes(saved.res)&&['high','extreme'].includes(saved.shadows))?'high':'off'
+      migrated=true
+    }
+    if(!validOption('hdr',saved.hdr)){
+      saved.hdr=fields.every(k=>k==='hdr'||saved[k]==='extreme')?'on':'off'
       migrated=true
     }
     if(fields.every(k=>validOption(k,saved[k]))){
@@ -219,7 +223,9 @@ function setShadows(level){
 }
 function applyGraphics(save=true){
   if(!fields.every(k=>validOption(k,graphics[k])))return
-  graphics.post=postfx.setMode(graphics.post)
+  const active=postfx.setMode(graphics.post,graphics.hdr)
+  graphics.post=active.post
+  graphics.hdr=active.hdr
   for(const k of fields)controls[k].value=graphics[k]
   preset.value=Object.keys(presets).find(p=>fields.every(k=>presets[p][k]===graphics[k]))||'custom'
   setShadows(graphics.shadows)
@@ -663,10 +669,11 @@ function frame(){
   redraw=false
   if(!paused)advance(dt)
   sunDir.subVectors(sun.position,sun.target.position).normalize()
-  if(graphics.post==='extreme')scene.environmentIntensity=.38*(1-.6*Math.max(dusk,wx.gale,wx.mist))
-  environment.update(t,dusk,camera,graphics.post!=='off')
+  const hdrOn=graphics.hdr==='on'
+  if(hdrOn)scene.environmentIntensity=.16*(1-.55*Math.max(dusk,wx.gale,wx.mist))
+  environment.update(t,dusk,camera,hdrOn)
   sea.prepare(camera,t,state,foam.mesh,dusk)
-  if(graphics.post==='off')renderer.render(scene,camera)
+  if(!postfx.active)renderer.render(scene,camera)
   else postfx.render(camera,sunDir,dusk,wx)
   fishing.draw(renderer,dusk)
   if(!paused)hud(player.active?player.view:state)

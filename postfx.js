@@ -81,24 +81,31 @@ function cinemaPass(){
   }))
 }
 
-function gradePass(extreme){
+function gradePass(extreme,hdrOn){
+  const defines={}
+  if(extreme)defines.AEGEAN=1
+  if(hdrOn)defines.HDR=1
   return new ShaderPass(new T.ShaderMaterial({
-    name:'GradePass',depthTest:false,depthWrite:false,vertexShader,
-    defines:extreme?{AEGEAN:1}:{},
-    uniforms:{tDiffuse:{value:null},exposure:{value:1.04}},
+    name:'GradePass',depthTest:false,depthWrite:false,vertexShader,defines,
+    uniforms:{tDiffuse:{value:null},exposure:{value:.76}},
     fragmentShader:`
       varying vec2 vUv;
       uniform sampler2D tDiffuse;
       uniform float exposure;
       void main(){
-        vec3 x=max(texture2D(tDiffuse,vUv).rgb,vec3(0.))*exposure;
-        vec3 c=clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),0.,1.);
+        vec3 c=max(texture2D(tDiffuse,vUv).rgb,vec3(0.));
+        #ifdef HDR
+          vec3 x=c*exposure;
+          c=clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),0.,1.);
+        #else
+          c=clamp(c,0.,1.);
+        #endif
         #ifdef AEGEAN
           float y=dot(c,vec3(.2126,.7152,.0722));
           vec3 tone=mix(vec3(.54,1.12,1.42),vec3(1.38,1.08,.58),smoothstep(.16,.86,y));
-          c=mix(vec3(y),c,1.05)*mix(vec3(1.),tone,.04);
+          c=mix(vec3(y),c,1.04)*mix(vec3(1.),tone,.03);
           vec2 p=vUv-.5;
-          c*=1.-.07*smoothstep(.07,.5,dot(p,p));
+          c*=1.-.06*smoothstep(.07,.5,dot(p,p));
           c=clamp(c,0.,1.);
         #endif
         c=mix(c*12.92,1.055*pow(c,vec3(1./2.4))-.055,step(vec3(.0031308),c));
@@ -136,14 +143,13 @@ function skyProbe(renderer){
 
 export function postProcessing(renderer,scene){
   renderer.toneMapping=T.NoToneMapping
-  const hdrOutput={value:0},sunView=new T.Vector3()
-  let mode='off',probe,sceneRT,cinemaRT,cinema,bloom,grade,smaa
-  function setMode(level){
-    if(level!=='off'&&(!renderer.capabilities.isWebGL2||
-      !(renderer.extensions.has('EXT_color_buffer_float')||renderer.extensions.has('EXT_color_buffer_half_float')))){
-      level='off'
-    }
-    if(mode===level)return mode
+  const linearOutput={value:0},hdrBoost={value:0},sunView=new T.Vector3()
+  let mode='off',hdr='off',probe,sceneRT,cinemaRT,cinema,bloom,grade,smaa
+  function setMode(postLevel,hdrLevel){
+    const supported=renderer.capabilities.isWebGL2&&
+      (renderer.extensions.has('EXT_color_buffer_float')||renderer.extensions.has('EXT_color_buffer_half_float'))
+    if(!supported){postLevel='off';hdrLevel='off'}
+    if(mode===postLevel&&hdr===hdrLevel)return {post:mode,hdr}
     scene.environment=null
     sceneRT?.dispose()
     cinemaRT?.dispose()
@@ -153,33 +159,37 @@ export function postProcessing(renderer,scene){
     grade?.dispose()
     smaa?.dispose()
     sceneRT=cinemaRT=cinema=bloom=grade=smaa=null
-    mode=level
-    hdrOutput.value=mode==='off'?0:1
-    if(mode==='off')return mode
-    const extreme=mode==='extreme'
+    mode=postLevel
+    hdr=hdrLevel
+    const active=mode!=='off'||hdr==='on'
+    linearOutput.value=active?1:0
+    hdrBoost.value=hdr==='on'?1:0
+    if(!active)return {post:mode,hdr}
+    const extreme=mode==='extreme',hdrOn=hdr==='on'
     if(extreme){
-      probe??=skyProbe(renderer)
-      scene.environment=probe.texture
       cinema=cinemaPass()
       smaa=new SMAAPass()
       smaa.renderToScreen=true
     }
-    bloom=new UnrealBloomPass(new T.Vector2(1,1),extreme?.34:.20,extreme?.56:.42,extreme?.94:.98)
-    // Roll into bloom gradually so diffuse white walls stay crisp.
-    bloom.highPassUniforms.smoothWidth.value=.58
-    grade=gradePass(extreme)
+    if(hdrOn){
+      probe??=skyProbe(renderer)
+      scene.environment=probe.texture
+      bloom=new UnrealBloomPass(new T.Vector2(1,1),extreme?.24:.16,extreme?.48:.38,extreme?1.08:1.15)
+      bloom.highPassUniforms.smoothWidth.value=.25
+    }
+    grade=gradePass(extreme,hdrOn)
     grade.renderToScreen=!extreme
-    return mode
+    return {post:mode,hdr}
   }
   function resize(width,height,dpr){
-    if(mode==='off')return
+    if(mode==='off'&&hdr==='off')return
     const w=Math.max(1,Math.floor(width*dpr)),h=Math.max(1,Math.floor(height*dpr))
     if(sceneRT?.width===w&&sceneRT.height===h)return
     sceneRT?.dispose()
     sceneRT=new T.WebGLRenderTarget(w,h,{
       type:T.HalfFloatType,samples:0,depthTexture:new T.DepthTexture(w,h,T.UnsignedIntType)
     })
-    bloom.setSize(w,h)
+    bloom?.setSize(w,h)
     if(cinema){
       cinemaRT?.dispose()
       cinemaRT=new T.WebGLRenderTarget(w,h,{type:T.HalfFloatType,depthBuffer:false})
@@ -192,6 +202,7 @@ export function postProcessing(renderer,scene){
     try{
       renderer.setRenderTarget(sceneRT)
       renderer.render(scene,camera)
+      let src=sceneRT
       if(cinema){
         const u=cinema.uniforms
         u.inverseProjectionMatrix.value=camera.projectionMatrixInverse
@@ -204,17 +215,15 @@ export function postProcessing(renderer,scene){
         u.dusk.value=dusk
         u.shaftStrength.value=(1-wx.cover*.72)*(.28+.58*dusk+.32*wx.mist)
         cinema.render(renderer,cinemaRT,sceneRT)
+        src=cinemaRT
       }
-      // UnrealBloomPass adds to its read buffer. Depth is no longer needed,
-      // so the graded sRGB frame can reuse sceneRT before SMAA.
-      const hdr=cinemaRT||sceneRT
-      bloom.render(renderer,null,hdr)
-      grade.uniforms.exposure.value=1.04+.04*dusk
-      grade.render(renderer,cinema?sceneRT:null,hdr)
+      if(bloom)bloom.render(renderer,null,src)
+      grade.uniforms.exposure.value=.76+.10*dusk
+      grade.render(renderer,smaa?sceneRT:null,src)
       if(smaa)smaa.render(renderer,null,sceneRT)
     }finally{
       renderer.setRenderTarget(null)
     }
   }
-  return {setMode,resize,render,hdrOutput}
+  return {setMode,resize,render,linearOutput,hdrBoost,get active(){return mode!=='off'||hdr==='on'}}
 }
