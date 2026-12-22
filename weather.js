@@ -8,7 +8,7 @@ const profiles={
 }
 const cycle=['clear','rain','storm','rain','fog','clear','fog']
 const durations=[75,48,64,34,55,108,45]
-export function climate(scene,boat,toast,hdrOutput){
+export function climate(scene,boat,toast,hdrOutput,spec){
  const menu=document.getElementById('weather')
  const lightning=document.getElementById('lightning')
  lightning.checked=!matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -141,11 +141,21 @@ export function climate(scene,boat,toast,hdrOutput){
        gl_FragColor=vec4(hdrOutput>.5?pow(color,vec3(2.2)):color,.18*wet+coverage*(.33+froth*.39));
      }`
  }))
- wash.position.set(0,1.779,3.51)
  wash.renderOrder=2
  boat.add(wash)
  scene.userData.mirrorHide.push(wash)
  let cursor=0,activeSpray=0
+ function setVessel(next){
+   spec=next
+   const [width,depth,z]=spec.wash
+   wash.scale.set(width/3.37,1,depth/2.92)
+   wash.position.set(0,spec.deckY+.013,z)
+   wash.material.uniforms.age.value=9
+   wash.material.uniforms.wet.value=0
+   for(const p of spray)p.age=3
+   activeSpray=foam.count=cursor=0
+ }
+ setVessel(spec)
  function breakWave(dt,t,sound){
    const film=wash.material.uniforms
    film.age.value+=dt
@@ -159,11 +169,11 @@ export function climate(scene,boat,toast,hdrOutput){
    if(wx.gale>.24){
      boat.updateMatrixWorld(true)
      let best=-Infinity,bx=0,bz=0
-     for(const z of [-4.7,-2,1.9,3.55,4.95])for(const side of [-1,1]){
-       const x=side*(z===-4.7?1.06:1.87)
-       vec.set(x,1.77,z).applyMatrix4(boat.matrixWorld)
+     for(const [z,width] of spec.rails)for(const side of [-1,1]){
+       const x=side*width
+       vec.set(x,spec.deckY+.004,z).applyMatrix4(boat.matrixWorld)
        const above=height(vec.x,vec.z,t)-vec.y
-       if(z>2&&above>-.08){
+       if(z>spec.washStart&&above>-.08){
          if(film.age.value>.83){film.age.value=0;film.side.value=side;film.strength.value=.58}
          film.strength.value=Math.max(film.strength.value,Math.min(1,.67+above*.84))
          film.wet.value=1
@@ -177,7 +187,7 @@ export function climate(scene,boat,toast,hdrOutput){
          const p=spray[cursor++%spray.length]
          p.age=0;p.x=bx;p.z=bz+Math.random()*1.9-.95
          p.dx=-Math.sign(bx)*(.7+Math.random()*3.8)
-         p.dz=(Math.random()-.5)*3-bz*.32
+         p.dz=(Math.random()-.5)*3-bz*.32*(11.6/spec.length)
          p.v=1+Math.random()*4.6;p.r=.012+Math.random()**2*.063
        }
      }
@@ -186,11 +196,11 @@ export function climate(scene,boat,toast,hdrOutput){
    for(const p of spray){
      if(p.age>1.23)continue
      const a=p.age+=dt,h=a*(p.v-4.9*a),x=p.x+p.dx*a,z=p.z+p.dz*a
-     if(h<0&&(Math.abs(x)>1.94||Math.abs(z)>5.3||a>p.v/9.8+.17)){
+     if(h<0&&(Math.abs(x)>spec.sprayWidth||Math.abs(z)>spec.sprayEnd||a>p.v/9.8+.17)){
        p.age=3
        continue
      }
-     drop.position.set(x,1.79+Math.max(h,0),z)
+     drop.position.set(x,spec.deckY+.024+Math.max(h,0),z)
      drop.scale.set(p.r,h>0?p.r*1.87:.012,p.r*(h>0?1:2.5))
      drop.updateMatrix()
      foam.setMatrixAt(n++,drop.matrix)
@@ -222,5 +232,5 @@ export function climate(scene,boat,toast,hdrOutput){
    ambient.color.lerp(gray,.44*wx.cover)
    breakWave(dt,t,sound)
  }
- return {cycleMode,evolve,update,setEffects}
+ return {cycleMode,evolve,update,setEffects,setVessel}
 }

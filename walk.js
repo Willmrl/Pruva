@@ -1,6 +1,7 @@
 import * as T from 'three'
 import {V} from './mesh.js'
 import {service,trade} from './market.js'
+import {nearbyDoor,toggleDoor} from './doors.js'
 import {seaBounds} from './world.js'
 import {height} from './ocean.js'
 import {surfaceAt,surfaceInfo,terrainSlope,blocked,resolveSolids,cameraOccluded,islandAt,solidSupport,solidCeiling} from './terrain.js'
@@ -20,6 +21,7 @@ export function explorer(scene,boat,state,keys,beep,stepSound){
   const placeLabel=el('place'),deckButton=el('deck'),returnLabel=el('returnLabel')
   const status=el('hud').dataset
   const feet=V()
+  let wetTime=0,jolt=0
   const view={x:0,z:0,yaw:0,v:0,rudder:0,boat:state}
 
   let active=false,deck=false,grounded=false,wet=false,wading=false
@@ -54,26 +56,58 @@ export function explorer(scene,boat,state,keys,beep,stepSound){
     return {x:state.x+lx*cos-lz*sin,z:state.z+lx*sin+lz*cos}
   }
   function onStern(p){
+    const deck=state.spec.platform
+    if(deck)return p.z>=deck.front && p.z<=deck.end && Math.abs(p.x)<=deck.halfWidth
     return p.z>1.96 && p.z<=5.24 && Math.abs(p.x)<1.88-Math.max(0,p.z-4.26)*.54
   }
   function touchesBoat(p){
+    if(state.spec.platform)return p.z>=-17.15 && p.z<17.16 &&
+      Math.abs(p.x)<Math.min(4.74,.51+(p.z+17)*.97,2.25+(p.z+15)*.51,4.76-Math.max(0,p.z-10)*.06)
     return p.z>=-6.16 && p.z<5.52 && Math.abs(p.x)<Math.min(2.31,(p.z+6.8)*.89,2.34-Math.max(0,p.z-4)*.43)
   }
+  function platformWidth(z){
+    const {halfWidth,stairsEnd,aisle}=state.spec.platform
+    return z<stairsEnd?aisle:Math.min(halfWidth,3.39+Math.min(Math.abs(z-14.4),Math.abs(z-16.32))*.57)
+  }
   function occupied(p){
+    if(state.spec.platform)return Math.abs(p.x)>platformWidth(p.z)
     return p.z<2.42 || Math.hypot(p.x+1.04,p.z-2.88)<.81 ||
       Math.hypot(Math.abs(p.x)-1.38,p.z-4.1)<.43
   }
   function cabinOccluded(x,y,z){
     const lp=local(x,z)
+    if(state.spec.platform){
+      const localY=boat.worldToLocal(V(x,y,z)).y
+      return touchesBoat(lp) && (localY<1.6 || (lp.z<9.25 && localY<4.82) ||
+        (lp.z<11.54 && localY>4.18 && localY<4.85) ||
+        (lp.z<13.65 && Math.abs(lp.x)>3 && localY<5) ||
+        (lp.z<-1.6 && lp.z>-10.48 && localY<7.45))
+    }
     if(lp.z>-3.25 && lp.z<2.28 && Math.abs(lp.x)<2.02 && y>1.35 && y<5.38)return true
     if(touchesBoat(lp) && y<1.85)return true
     return false
   }
   function aboard(){
+    if(state.spec.platform){
+      const p=local(feet.x,feet.z)
+      return Math.hypot(Math.max(0,Math.abs(p.x)-state.spec.beam/2),Math.max(0,Math.abs(p.z)-state.spec.length/2))
+    }
     return Math.hypot(feet.x-state.x,feet.z-state.z)
+  }
+  function hullBlocks(p){
+    if(state.spec.platform){
+      if(!touchesBoat(p))return false
+      if(p.z<state.spec.platform.front)return true
+      if(p.z>=16.5&&Math.abs(p.x)<1.72&&feet.y>state.spec.deckY-.38)return false
+      return feet.y<state.spec.deckY-.38 || (feet.y<2.55&&(!onStern(p)||occupied(p)))
+    }
+    return (p.z<2.35&&p.z>-3.2&&Math.abs(p.x)<1.94) ||
+      (touchesBoat(p)&&feet.y<2.44&&(!onStern(p)||occupied(p)||feet.y<1.38))
   }
 
   function embark(){
+    wetTime=jolt=0
+    nearTower=null
     active=deck=grounded=true
     wet=wading=crouch=false
     crouchBlend=0
@@ -82,11 +116,11 @@ export function explorer(scene,boat,state,keys,beep,stepSound){
     jumpBuffer=coyote=vertical=vx=vz=speed=0
     springY=springV=headRoll=balconyVel=0
     surfaceKind='wood'
-    feet.set(0,1.766,4.13).applyAxisAngle(up,-state.yaw)
+    feet.set(0,state.spec.deckY,state.spec.embarkZ).applyAxisAngle(up,-state.yaw)
     feet.x+=state.x
     feet.z+=state.z
     visualY=feet.y
-    yaw=facingYaw=state.yaw+Math.PI
+    yaw=facingYaw=state.yaw+(state.spec.platform?0:Math.PI)
     pitch=-.105
     keys.clear()
   }
@@ -96,17 +130,25 @@ export function explorer(scene,boat,state,keys,beep,stepSound){
     if(deck)return 'Dümene dön'
     if(tower)return 'Fenerden in'
     if(grounded&&service(feet))return service(feet)
+    const door=grounded&&!deck&&!tower?nearbyDoor(feet):null
+    if(door)return door.open?'Kapıyı kapat':'Kapıyı aç'
     if(nearTower)return 'Fenere çık'
-    if(aboard()<8.2)return 'Tekneye çık'
+    if(aboard()<state.spec.boardingRange)return 'Tekneye çık'
     return ''
   }
 
   function use(){
     if(!active){embark();return}
-    if(grounded&&service(feet)){toast(trade(feet));return}
-    if(deck){active=deck=false;walker.hide();return}
+    if(deck){active=deck=false;wetTime=jolt=0;walker.hide();return}
+    if(grounded&&!tower&&service(feet)){toast(trade(feet));return 'inline'}
+    const door=grounded&&!deck&&!tower?nearbyDoor(feet):null
+    if(door){
+      toggleDoor(door)
+      playStep('door',1)
+      return 'inline'
+    }
     if(tower){
-      feet.set(tower.x,tower.y,tower.z+5.6)
+      feet.set(tower.x,tower.y,tower.z+6.65)
       visualY=tower.y
       tower=null
       balconyVel=0
@@ -114,6 +156,8 @@ export function explorer(scene,boat,state,keys,beep,stepSound){
       pitch=0
       grounded=false
     }else if(nearTower){
+      wet=wading=false
+      wetTime=0
       tower=nearTower
       balconyAngle=.16
       balconyVel=0
@@ -124,7 +168,7 @@ export function explorer(scene,boat,state,keys,beep,stepSound){
       vx=vz=speed=vertical=0
       yaw=facingYaw=Math.atan2(state.x-feet.x,feet.z-state.z)
       pitch=-.32
-    }else if(aboard()<8.2){
+    }else if(aboard()<state.spec.boardingRange){
       embark()
     }
     keys.clear()
@@ -167,6 +211,14 @@ export function explorer(scene,boat,state,keys,beep,stepSound){
   // Clamp/slide inside the boat stern when standing on deck so you glide along rails and winch.
   function constrainToDeck(x,z){
     let p=local(x,z)
+    const deck=state.spec.platform
+    if(deck){
+      const lz=clamp(p.z,deck.front+.02,deck.end-.21)
+      const width=platformWidth(lz)-.02
+      const lx=clamp(p.x,-width,width)
+      if(lz===p.z&&lx===p.x)return {x,z,clamped:false}
+      return {...toWorld(lx,lz),clamped:true}
+    }
     let clamped=false
     // Keep clear of forward cabin bulkhead
     if(p.z<2.44){p.z=2.44;clamped=true}
@@ -210,7 +262,7 @@ export function explorer(scene,boat,state,keys,beep,stepSound){
       const p=local(tx,tz)
       const ontoDeck=onStern(p)&&!occupied(p)
       const info=surfaceInfo(tx,tz)
-      const topY=ontoDeck?1.766:info.y
+      const topY=ontoDeck?state.spec.deckY:info.y
       const rise=topY-baseY
       if(rise<minRise || rise>maxRise)continue
       if(!ontoDeck && blocked(tx,tz,topY,1.55))continue
@@ -434,14 +486,12 @@ export function explorer(scene,boat,state,keys,beep,stepSound){
     }else{
       // Check boat hull collision when off-deck
       const p=local(nx,nz)
-      const inCabin=p.z<2.35 && p.z>-3.2 && Math.abs(p.x)<1.94
-      const hullBlock=inCabin || (touchesBoat(p) && feet.y<2.44 && (!onStern(p)||occupied(p)||feet.y<1.38))
-      if(hullBlock){
+      if(hullBlocks(p)){
         // Try sliding on each axis independently around the hull
         const px=local(nx,oldZ)
-        const blockX=(px.z<2.35&&px.z>-3.2&&Math.abs(px.x)<1.94)||(touchesBoat(px)&&feet.y<2.44&&(!onStern(px)||occupied(px)||feet.y<1.38))
+        const blockX=hullBlocks(px)
         const pz=local(oldX,nz)
-        const blockZ=(pz.z<2.35&&pz.z>-3.2&&Math.abs(pz.x)<1.94)||(touchesBoat(pz)&&feet.y<2.44&&(!onStern(pz)||occupied(pz)||feet.y<1.38))
+        const blockZ=hullBlocks(pz)
         if(blockX){nx=oldX;vx=0}
         if(blockZ){nz=oldZ;vz=0}
       }
@@ -461,7 +511,7 @@ export function explorer(scene,boat,state,keys,beep,stepSound){
       const nextInfo=surfaceInfo(nx,nz)
       const stepAllowance=wet?.65:grounded?.44:.32
       const nextP=local(nx,nz)
-      const ontoStern=onStern(nextP)&&!occupied(nextP)&&feet.y>1.32
+      const ontoStern=onStern(nextP)&&!occupied(nextP)&&feet.y>state.spec.deckY-.446
       if(!ontoStern && nextInfo.y>feet.y+stepAllowance){
         // Try single-axis slide along ledge/wall
         const ix=surfaceInfo(nx,oldZ), iz=surfaceInfo(oldX,nz)
@@ -505,7 +555,7 @@ export function explorer(scene,boat,state,keys,beep,stepSound){
       // Crouch edge-safety: never accidentally slip off piers, cliffs, or terraces while crouched
       if(crouch && grounded && !wet){
         const supportH=(x,z)=>Math.max(surfaceAt(x,z),solidSupport(x,z,feet.y,.34,true).y)
-        const edgeH=ontoStern?1.766:supportH(nx,nz)
+        const edgeH=ontoStern?state.spec.deckY:supportH(nx,nz)
         if(feet.y-edgeH>.65){
           const ex=supportH(nx,oldZ), ez=supportH(oldX,nz)
           if(feet.y-ex<=.65){nz=oldZ;vz=0}
@@ -520,13 +570,13 @@ export function explorer(scene,boat,state,keys,beep,stepSound){
     // Vertical physics, grounding, wading & buoyant swimming
     const prevY=feet.y
     const p=local(feet.x,feet.z)
-    const aboveDeck=onStern(p)&&!occupied(p)&&feet.y>1.28
+    const aboveDeck=onStern(p)&&!occupied(p)&&feet.y>state.spec.deckY-.486
     const info=surfaceInfo(feet.x,feet.z)
     const treeSup=aboveDeck?{y:-Infinity,kind:''}:
       grounded?solidSupport(feet.x,feet.z,prevY,.34,true):
       vertical<=0?solidSupport(feet.x,feet.z,prevY,.04,false):{y:-Infinity,kind:''}
     const onTree=!aboveDeck && treeSup.y>info.y
-    const baseGround=aboveDeck?1.766:info.y
+    const baseGround=aboveDeck?state.spec.deckY:info.y
     const ground=onTree?treeSup.y:baseGround
     const waveY=height(feet.x,feet.z,t)
 
@@ -619,7 +669,10 @@ export function explorer(scene,boat,state,keys,beep,stepSound){
   function update(dt,t,camera,locked,fishingActive=false){
     forceFirstPerson=fishingActive
     const n=Math.max(1,Math.ceil(dt*90))
-    for(let i=0;i<n;i++)step(dt/n,t,locked)
+    for(let i=0;i<n;i++){
+      step(dt/n,t,locked)
+      wetTime=active&&wet?wetTime+dt/n:0
+    }
 
     // Footstep & swim stroke audio cadence
     if(grounded && !mantle && speed>.75){
@@ -645,7 +698,7 @@ export function explorer(scene,boat,state,keys,beep,stepSound){
 
     // Compute live deck heave & wave elevation
     const rel=local(feet.x,feet.z)
-    const deckRise=deck?boat.localToWorld(V(rel.x,1.766,rel.z)).y-1.766:0
+    const deckRise=deck?boat.localToWorld(V(rel.x,state.spec.deckY,rel.z)).y-state.spec.deckY:0
     const waveY=height(feet.x,feet.z,t)
     const effectiveThirdPerson=camMode && !fishingActive ? 1 : 0
     camBlend=damp(camBlend,effectiveThirdPerson,11,dt)
@@ -720,6 +773,13 @@ export function explorer(scene,boat,state,keys,beep,stepSound){
       camera.position.copy(eyePos)
       camera.rotation.set(pitch,-yaw,headRoll,'YXZ')
     }
+    if(jolt>0){
+      camera.rotateX(-.064*jolt)
+      camera.rotateZ(.046*jolt)
+      camera.position.y+=.066*jolt
+      jolt*=Math.exp(-11*dt)
+      if(jolt<.001)jolt=0
+    }
     camera.updateMatrixWorld()
 
     // Update articulated 3D sailor character & water ripples
@@ -741,7 +801,7 @@ export function explorer(scene,boat,state,keys,beep,stepSound){
 
     // Sync compass/minimap state & island discovery
     view.deck=deck;view.x=feet.x;view.z=feet.z;view.yaw=yaw
-    nearTower=towers.find(a=>Math.abs(a.y-feet.y)<2 && Math.hypot(a.x-feet.x,a.z-feet.z)<7)
+    nearTower=towers.find(a=>Math.abs(a.y-feet.y)<2 && Math.hypot(a.x-feet.x,a.z-feet.z)<7.8)
     const near=islandAt(feet.x,feet.z)
     const island=near.island
     const nearest=island.name||'Küçük Ada'
@@ -772,6 +832,9 @@ export function explorer(scene,boat,state,keys,beep,stepSound){
     get active(){return active},
     get canFish(){return active&&grounded&&!wet&&!tower&&!mantle},
     get wet(){return wet},
+    get pos(){return feet},
+    get wetTime(){return wetTime},
+    addJolt(amount=1){jolt=Math.max(jolt,amount)},
     get wading(){return wading},
     get deck(){return deck},
     get crouching(){return crouch},
@@ -787,6 +850,7 @@ export function explorer(scene,boat,state,keys,beep,stepSound){
     zoomCamera,
     focusWater:()=>{pitch=clamp(pitch,-.39,-.14)},
     reset(){
+      wetTime=jolt=0
       active=deck=wet=wading=crouch=false
       mantle=tower=nearTower=null
       vx=vz=speed=vertical=0

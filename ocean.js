@@ -148,9 +148,10 @@ export function seaScene(scene,renderer,linearOutput,hdrBoost,sunDirection){
   const mirrorProjection=new T.Matrix4()
   const material=new T.ShaderMaterial({
     uniforms:{weather,cloudiness,windMap,air,sunDir,linearOutput,hdrBoost,extremeOcean,drive:{value:0},dusk:sunset,time,mirrorMap,mirrorMix,mirrorProjection:{value:mirrorProjection},
-      coast:{value:coast.texture},coastCenter:{value:coast.center},size:{value:coastSize},boat:{value:new T.Vector4()}},
+      coast:{value:coast.texture},coastCenter:{value:coast.center},size:{value:coastSize},boat:{value:new T.Vector4()},wakeScale:{value:new T.Vector2()}},
     vertexShader:`
       uniform float time,size,drive;
+      uniform vec2 wakeScale;
       uniform vec4 weather;
       uniform vec2 coastCenter;
       uniform sampler2D coast;
@@ -182,13 +183,14 @@ export function seaScene(scene,renderer,linearOutput,hdrBoost,sunDirection){
           gradient-=g*10.*cos(phase)*surf;
         }
         vec2 q=p-boat.xy;
-        float aft=dot(q,vec2(-boat.w,boat.z))*sign(drive);
-        float wing=abs(dot(q,boat.zw))-2.1-.255*aft;
+        float aft=dot(q,vec2(-boat.w,boat.z))*sign(drive)*wakeScale.y;
+        float wing=abs(dot(q,boat.zw))*wakeScale.x-2.1-.255*aft;
         world.y+=abs(drive)*.255*exp(-abs(wing)*.79)*smoothstep(-4.,3.,aft)*(1.-smoothstep(9.,44.,aft));
         gl_Position=projectionMatrix*viewMatrix*vec4(world,1.);
       }`,
     fragmentShader:`
       uniform float time,size,dusk,drive,cloudiness,linearOutput,hdrBoost,extremeOcean;
+      uniform vec2 wakeScale;
       uniform vec3 sunDir;
       uniform vec4 weather;
       uniform vec3 air;
@@ -223,7 +225,7 @@ export function seaScene(scene,renderer,linearOutput,hdrBoost,sunDirection){
         vec2 slope=-gradient+ripples*(1.+.44*weather.x-.65*weather.z);
         if(nearWater>.001){
           vec2 q=p-boat.xy;
-          local=vec2(dot(q,boat.zw),dot(q,vec2(-boat.w,boat.z)));
+          local=vec2(dot(q,boat.zw),dot(q,vec2(-boat.w,boat.z)))*wakeScale;
           float aft=local.y*sign(drive);
           float tail=smoothstep(-4.,3.,aft)*(1.-smoothstep(10.,58.,aft))*speed;
           float side=abs(local.x)-2.1-.255*aft;
@@ -437,6 +439,7 @@ export function seaScene(scene,renderer,linearOutput,hdrBoost,sunDirection){
     water.position.set(camera.position.x,0,camera.position.z)
     material.uniforms.time.value=t
     material.uniforms.drive.value=T.MathUtils.clamp(state.v/15,-1,1)
+    material.uniforms.wakeScale.value.set(4.4/state.spec.beam,11.6/state.spec.length)
     material.uniforms.boat.value.set(state.x,state.z,Math.cos(state.yaw),Math.sin(state.yaw))
     if(reflection!=='off')reflectScene(camera,effects)
   }
@@ -501,13 +504,14 @@ export function wake(scene){
       if(mesh.count)mesh.count=0
       return
     }
+    const {bowX,bowZ,sternWidth,sternZ}=state.spec.wake
     while(budget>=1){
       budget--
       const p=spawn()
       const side=Math.random()<.5?-1:1
       const bow=Math.random()<.42
-      const across=bow?side*(1.73+Math.random()*.46):(Math.random()-.5)*3.85
-      const back=(bow?-3.4:4.8)*Math.sign(state.v)+Math.random()*.8
+      const across=bow?side*(bowX+Math.random()*.46):(Math.random()-.5)*sternWidth
+      const back=(bow?bowZ:sternZ)*Math.sign(state.v)+Math.random()*.8
       const spread=bow?side*(1.6+Math.random()*2.3):across*.55
       const lag=dt*Math.random()*state.v
       p.x=state.x+cos*across-sin*(back+lag)

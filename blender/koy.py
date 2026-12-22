@@ -194,9 +194,6 @@ def add_residence_geometry(b, levels, shop=False, render_hex=0xFFF3DB, roof_hex=
         b.box(m_render,side*2.64,-3.06,1.6,3.12,.28,3.2)
         b.box(m_stone,side*2.64,-3.21,.23,3.12,.14,.46)
         b.box(m_trim,side*1.09,-3.13,1.39,.16,.43,2.78)
-        b.box(m_trim,side*1.12,-2.45,1.31,.1,1.12,2.62)
-        for v in [.22,1.33,2.4]: b.box(m_cedar,side*1.06,-2.45,v,.06,1.12,.11)
-        b.sphere(m_brass,side*.996,-2,1.08,.08,.08,.08)
     b.box(m_render,0,-3.06,2.945,2.16,.28,.51)
     b.box(m_trim,0,-3.17,2.74,2.37,.42,.16)
 
@@ -673,6 +670,7 @@ for k in range(24):
         b.beam(mat(0x83e9ec),jet(n/7),jet((n+1)/7),.028)
 b.sphere(gold,0,0,2.46,.32,.32,.32)
 bake(b,-55,9,-107)
+hits=[]
 b=Builder('Rihtim')
 for s in [-1,1]:
     for i in range(12):
@@ -682,11 +680,13 @@ for s in [-1,1]:
         b.box(ivory,x,-7.05,-.068,1.995,.37,.145)
     for i in range(4):
         x=s*(5+i*5)
+        hits.append(['round',-50+x,-59.05,.24,1.4,2.25])
         b.cyl(ink,x,-6.6,.23,.13,.12,.46)
         b.cyl(ink,x,-6.6,.45,.21,.21,.085)
         for n in range(3):b.torus_ring(honey,x,-6.6,.08+n*.076,.144,.041,14,5)
     for i in range(7):
         x=s*2.94;y=5+i*2.8;z=.19+(y-3.35)*.374
+        hits.append(['box',-50+x,-65.65-y,1.22,2.08,1.54+z-1.35,1.54+z+.78])
         b.box(mat(0xc08860),x,y,z-.5,1.02,1.95,1.46)
         b.box(ivory,x,y,z+.26,1.14,2,.145)
         for j in range(8):

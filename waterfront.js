@@ -1,5 +1,6 @@
 import * as T from 'three'
 import {finish} from './mesh.js'
+import {buildDoors} from './doors.js'
 import blocks from './models/fener.json'
 import hits from './models/fener-hits.json'
 import islets from './models/islets.json'
@@ -55,8 +56,9 @@ export function waterfront(scene){
     wall(0,-3.06,8.4,.3)
     for(const s of [-1,1]){
       wall(4.06*s,0,.31,6.4)
-      wall(2.64*s,3.08,3.16,.37)
-      wall(1.12*s,2.47,.16,1.15,2.64)
+      // Leave 0.8 m either side of center after the player radius is applied.
+      wall(2.66*s,3.08,3.12,.37)
+      solid(x+2.72*s,z+3.46,1.24,.44,y-.1,y+1.55)
       wall(s*3.3,2.34,.75,.75,1.4)
       if(i>=5) wall(s*3.24,0,1.03,2.03,2.3)
       else wall(s*3.13,-1.94,1.24,.7,2.3)
@@ -69,6 +71,7 @@ export function waterfront(scene){
       wall(-2.62,.38,1.49,1.49,1.12)
     }
   })
+  buildDoors(scene,houses)
 }
 
 

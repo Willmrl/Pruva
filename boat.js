@@ -1,7 +1,45 @@
 import * as T from 'three'
-import {kit,V,surface,tau} from './mesh.js'
+import {finish,kit,V,surface,tau} from './mesh.js'
+import ship from './models/market-ship.json'
 
-export function buildBoat(){
+function buildMarketShip(){
+  const boat=new T.Group()
+  const decode=(s,Type)=>new Type(Uint8Array.from(atob(s),c=>c.charCodeAt(0)).buffer)
+  function part(name,material=finish){
+    const data=ship[name],xyz=decode(data.xyz,Int16Array),indices=decode(data.tri,Uint16Array)
+    const colors=decode(data.color,Uint8Array),palette=data.palette.map(c=>new T.Color(c))
+    const pos=new Float32Array(indices.length*3),rgb=new Float32Array(pos.length)
+    indices.forEach((k,i)=>{
+      for(let j=0;j<3;j++)pos[3*i+j]=xyz[3*k+j]/ship.scale
+      palette[colors[Math.floor(i/3)]].toArray(rgb,3*i)
+    })
+    const geometry=new T.BufferGeometry()
+    geometry.setAttribute('position',new T.BufferAttribute(pos,3))
+    geometry.setAttribute('color',new T.BufferAttribute(rgb,3))
+    geometry.computeVertexNormals()
+    const mesh=new T.Mesh(geometry,material)
+    mesh.name=name
+    mesh.castShadow=mesh.receiveShadow=name!=='glass'
+    boat.add(mesh)
+    return mesh
+  }
+  part('hull')
+  const salon=finish.clone()
+  // Keep the produce colors visible under the promenade even at dusk.
+  salon.onBeforeCompile=shader=>{
+    shader.fragmentShader=shader.fragmentShader.replace('#include <emissivemap_fragment>',
+      'totalEmissiveRadiance += diffuseColor.rgb * vec3(.78,.66,.48);')
+  }
+  part('interior',salon)
+  part('glass',new T.MeshStandardMaterial({vertexColors:true,transparent:true,opacity:.42,
+    roughness:.14,metalness:.35,depthWrite:false,side:T.DoubleSide}))
+  const radar=part('radar')
+  radar.position.fromArray(ship.pivot)
+  return {boat,animate(t){radar.rotation.y=t*1.7}}
+}
+
+export function buildBoat(vesselId='fishing'){
+  if(vesselId==='market')return buildMarketShip()
   let {add,box,cyl,rock,beam,mesh} = kit()
   const hull = surface()
   const navy = 0x11304b, red=0xe64622, cream=0xfff4d5, gold=0xffad21

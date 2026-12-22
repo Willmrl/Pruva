@@ -35,7 +35,8 @@ def column(x,y,n,full=True):
         for s in [-1,1]:
             C(marble,x+s*.45,y,z+.2,.153,.153,1.24,12,rot_x=pi/2)
             C(ochre,x+s*.45,y,z+.2,.083,.083,1.27,12,rot_x=pi/2)
-    post(x,y,.5,z+(.5 if full else 0))
+    hits.append(['box',ox+x,oz-y,1.38,1.38,oy-.4,oy+.58])
+    post(x,y,.54,z+(.5 if full else 0))
 def sprigs(x,y,z):
     for j in range(21):
         S(rng.choice([green,mat(0x366447),mat(0x859a45)]),x+rng.uniform(-.44,.44),y+.13*sn(j),z-rng.random()**2*1.51,.156,.136,.209,5,3)
@@ -55,7 +56,7 @@ for j in range(9):
         X(cream,3.7*cs(u),3.7*sn(u),5.11,1.21,2.07,.14,rot_z=u)
 for r,h,c in [(1.35,.13,ochre),(1.16,.24,marble),(.98,.36,bronze)]:
     C(c,0,0,h,r,r,.145,24)
-post(0,0,1.15,.43)
+post(0,0,1.38,.52)
 for j in range(8):
     a=j*pi/4
     X(ivory,.51*sn(a),.51*cs(a),.44,.11,.74,.021,rot_z=-a)

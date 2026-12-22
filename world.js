@@ -167,7 +167,7 @@ function buildIsland(scene,[x,z,r,peak,name],index){
       const groundY=surfaceAt(sx,sz)
       if(groundY<.5)splashSites.push({x:sx,z:sz,level:Math.max(groundY,-.17),angle:a,next:0})
     }
-    if(rise>.41)solid(p.x,p.z,w*1.72,w*1.72,y-1,y+rise,true)
+    if(rise>.28)solid(p.x,p.z,w*2,w*2,y-1,y+rise,true)
   }
   for(let i=0;i<r*1.95;i++){
     const a=random(0,tau), dist=Math.sqrt(random())*.79
@@ -305,7 +305,9 @@ export function createWorld(scene){
   waterfront(scene)
   mills.push(scene.getObjectByName("Meltem"))
   const radarBox=scene.getObjectByName('Radar')
+  solid(-102.57,-109.52,.96,1.32,9.5,11.4)
   solid(-63,-60.44,3.9,1.16,1.54,2.68)
+  for(const s of [-1,1])solidCyl(-63+s*1.86,-60.44,.11,1.4,4.35,'wood')
   for(const [x,z] of [[-197,-192],[-190,-198],[-183,-194]])solid(x,z,4.32,4.6,21,23.6)
   for(const s of [-1,1]){
     solid(-190+3*s,-184,.7,3.25,21,21.67)

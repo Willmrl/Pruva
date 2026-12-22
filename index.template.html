@@ -152,7 +152,9 @@ h1{font-size:26px;font-weight:650;letter-spacing:-.5px;margin:0 0 18px}
 #hud[data-location=sea] #walkKeys span:nth-child(3){font-size:0}
 #hud[data-location=sea] #walkKeys span:nth-child(3):after{content:" Tırman / Sıçra";font-size:13px}
 @media(max-width:620px){.onDeck #bag{z-index:1}.onDeck #brand span{max-width:121px;line-height:1.1}}
-#limitRow{display:flex;align-items:center;justify-content:space-between;background:#103f53;border-radius:12px;padding:10px 12px;margin-bottom:8px;font-size:15px;font-weight:600}
+#limitRow,#vesselRow{display:flex;align-items:center;justify-content:space-between;background:#103f53;border-radius:12px;padding:10px 12px;margin-bottom:8px;font-size:15px;font-weight:600}
+#vesselRow{flex-direction:column;align-items:stretch;gap:7px}
+#panel #vessel{width:100%;font-size:14px}
 #limitRow small{display:block;color:#bedce6;font-size:12px;margin-top:3px}
 #limit{background:#062638;color:#ffcf6b;border:1px solid #80aaaf;border-radius:7px;padding:7px;width:79px;font:bold 18px system-ui;text-align:center;user-select:text;touch-action:auto}
 #limit:invalid{border-color:#ff8879}
@@ -173,10 +175,30 @@ h1{font-size:26px;font-weight:650;letter-spacing:-.5px;margin:0 0 18px}
 #species canvas{width:66px;height:auto;flex-shrink:0;pointer-events:none}
 #species span{margin-left:auto;font-size:12px;text-align:right;color:#ffdc90}
 @media(max-width:440px){#species canvas{width:49px}#bag #species .row{font-size:13px}}
+#healthWrap{position:absolute;left:var(--edge);bottom:var(--edge);display:flex;align-items:center;gap:9px;width:206px;padding:9px 13px;border:1px solid #dffaff57;border-radius:30px;background:#06283fcc;box-shadow:0 4px 12px #00192e33;font:650 13px "Segoe UI",sans-serif;font-variant-numeric:tabular-nums;--hp:#3de0b4}
+#healthWrap.danger{border-color:#ff8779;box-shadow:0 0 12px #ff5a4755}
+#healthWrap svg{width:17px;height:17px;fill:var(--hp);stroke:none}
+#healthTrack{flex:1;height:8px;background:#dffaff30;border-radius:8px;overflow:hidden}
+#healthFill{height:100%;background:var(--hp);border-radius:8px;transform-origin:left;transition:transform .23s ease-out,background .2s}
+#healthText{min-width:59px;text-align:right}
+#damageFlash{position:fixed;inset:0;pointer-events:none;opacity:0;background:radial-gradient(ellipse at center,transparent 28%,#f4251555 65%,#dc1505ed)}
+@media(pointer:coarse),(max-width:840px){
+  #healthWrap{bottom:90px;width:min(175px,46vw);padding:7px 9px;gap:6px;font-size:12px}
+  #hud:not(.onDeck) #healthWrap{bottom:146px}
+  #hud.casting #healthWrap{bottom:186px}
+}
+@media(max-height:540px){
+  #hud #healthWrap,#hud.casting #healthWrap{bottom:78px;width:156px;padding:5px 9px;font-size:11px}
+}
 </style></head>
 <body>
 <canvas id="sea" tabindex="0" aria-label="Pruva 3D gemi simülasyonu"></canvas>
 <div id="hud">
+<div id="damageFlash"></div>
+<div id="healthWrap" role="meter" aria-label="Can" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100">
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21 3 12C-3 5 6-2 12 5 18-2 27 5 21 12Z"/></svg>
+<div id="healthTrack"><div id="healthFill"></div></div><span id="healthText">100 / 100</span>
+</div>
 <div id="brand">
 <svg viewBox="0 0 48 48"><circle cx="24" cy="9" r="4.3" stroke-width="3"/><path d="M24 14v26M15 18h18M6 26Q10 38 24 41Q38 38 42 26M5 32l1-7 7 3M35 28l7-3 1 7" stroke-width="3.4"/><path d="M3 19Q6 7 16 4M32 4q10 3 13 15" stroke="#ffdb8a" stroke-width="2.8"/></svg>
 <div><b>PRUVA</b><span id="place">Fener Koyu</span></div></div>
@@ -229,6 +251,9 @@ h1{font-size:26px;font-weight:650;letter-spacing:-.5px;margin:0 0 18px}
 <label for="gfxPost">Sinematik efektler<select id="gfxPost"><option value="off">Kapalı</option><option value="high">Yüksek</option><option value="extreme">Aşırı yüksek</option></select></label>
 <label for="gfxHdr">HDR<select id="gfxHdr"><option value="off">Kapalı</option><option value="on">Açık</option></select></label>
 </section>
+<label id="vesselRow" for="vessel">Tekne seçimi
+<select id="vessel"><option value="fishing">Balıkçı Teknesi</option><option value="market">Denizcik Marketçik Gemicik</option></select>
+</label>
 <label id="limitRow" for="limit"><span>Azami hız<small>1–500 knot · Normal 32</small></span><input id="limit" type="number" min="1" max="500" step="any" required inputmode="decimal" value="32"></label>
 <div class="row">Duraklat / Devam<kbd>Esc</kbd></div>
 <div class="row">İleri / Geri<span><kbd>W</kbd><kbd>S</kbd></span></div>

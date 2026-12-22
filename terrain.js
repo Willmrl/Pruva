@@ -34,11 +34,13 @@ export function platform(x,z,w,d,y,kind='stone'){
     return Math.abs(px-x)<=w/2&&Math.abs(pz-z)<=d/2?y:-10
   }})
 }
+const RP=.30,R_FOOT=.27,PAD=RP+.05
 export function solid(x,z,width,depth,bottom,top,round=false){
-  const w=width*.5+.27,d=depth*.5+.27
-  register(x-w,z-d,x+w,z+d,{x,z,w,d,bottom,top,round})
+  const w=width*.5+RP,d=depth*.5+RP
+  const entry={x,z,w,d,bottom,top,round,enabled:true}
+  register(x-w,z-d,x+w,z+d,entry)
+  return entry
 }
-const RP=.27,R_FOOT=.27,PAD=RP+.05
 function clampVal(v,lo,hi){return Math.max(lo,Math.min(hi,v))}
 export function solidCyl(x,z,r,y0,y1,kind='wood'){
   const ext=r+PAD
@@ -142,7 +144,7 @@ export function blocked(x,z,y,height=1.67){
   const list=cells.get(key(x,z))
   if(!list)return false
   return list.some(o=>{
-    if(o.sample)return false
+    if(o.enabled===false||o.sample)return false
     if(o.shape)return !!pushShape(o,x,z,y+.02,y+height,RP)
     if(y>=o.top||y+height<o.bottom)return false
     const dx=Math.abs(x-o.x)/o.w, dz=Math.abs(z-o.z)/o.d
@@ -152,12 +154,12 @@ export function blocked(x,z,y,height=1.67){
 // Smoothly push a point out of overlapping solids so movement glides around obstacles.
 export function resolveSolids(x,z,y,height=1.67,stepUp=.02){
   let cx=x,cz=z,hit=false,nx=0,nz=0
-  for(let pass=0;pass<3;pass++){
+  for(let pass=0;pass<4;pass++){
     const list=cells.get(key(cx,cz))
     if(!list)break
     let moved=false
     for(const o of list){
-      if(o.sample)continue
+      if(o.enabled===false||o.sample)continue
       if(o.shape){
         const p=pushShape(o,cx,cz,y+stepUp,y+height,RP)
         if(!p)continue
@@ -290,13 +292,13 @@ export function solidCeiling(x,z,prevFeetY,newFeetY,height=1.67){
 export function cameraOccluded(x,y,z){
   const list=cells.get(key(x,z))
   if(list)for(const o of list){
-    if(o.sample)continue
+    if(o.enabled===false||o.sample)continue
     if(o.shape){
-      if(pushShape(o,x,z,y-.12,y+.12,.05))return true
+      if(pushShape(o,x,z,y-.12,y+.12,.14))return true
       continue
     }
     if(y>o.top+.15||y<o.bottom-.15)continue
-    const w=Math.max(.1,o.w-.14),d=Math.max(.1,o.d-.14)
+    const w=Math.max(.1,o.w-.04),d=Math.max(.1,o.d-.04)
     const dx=Math.abs(x-o.x)/w,dz=Math.abs(z-o.z)/d
     if(o.round ? dx*dx+dz*dz<1 : dx<1&&dz<1)return true
   }

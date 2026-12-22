@@ -4,7 +4,7 @@ rng=random.Random(321)
 pi=math.pi
 sn,cs=math.sin,math.cos
 with open(os.path.join(SCRIPT_DIR,'relief.json')) as f: grid=json.load(f)
-hits=[]
+# Continue the quay collision list started in koy.py.
 def ground(x,z):
     i,j=int(x//1),int(z//1)
     return sum(grid[j+157+v][i+105+u]*abs(1-u-x+i)*abs(1-v-z+j) for u in range(2) for v in range(2))
@@ -28,6 +28,7 @@ def deck(w,d):
             X(wood,s*(w/2-.2),y,-2.25,.29,.29,4.35)
 plank,stone,cream,tile,leaf,pink,rose,olive,lilac=[mat(c) for c in [0xca905f,0xc39e78,0xfff6dd,0xb73f24,0x245f43,0xe83271,0xff7693,0x749546,0x935abb]]
 def tub(x,y,h):
+    hits.append(['round',ox+x,oz-y,.44,oy+h-.2,oy+h+1.05])
     C(tile,x,y,h+.3,.22,.36,.6,10)
     C(oak,x,y,h+.56,.39,.39,.13,10)
     for j in range(8):
@@ -35,7 +36,8 @@ def tub(x,y,h):
 site('Yel Degirmeni',-66,-122,9.04)
 C(stone,0,0,-1.01,3.76,3.68,2.02,32)
 C(cream,0,0,4.08,3.02,2.26,8.16,32)
-hits.append(['round',ox,oz,2.97,6,18])
+hits.append(['round',ox,oz,3.82,oy-2.2,oy+1.15])
+hits.append(['round',ox,oz,3.05,oy,oy+18])
 for h,r,c in [(.33,3.07,stone),(.65,3,ivory),(7.93,2.44,sea),(8.18,2.66,wood)]:
     C(c,0,0,h,r,r,.23,32)
 for i in range(9):
@@ -181,6 +183,7 @@ for x,z in [(-16,-96),(-15,-102),(-13,-111),(-16,-124),(-32,-132)]:
             B(oak,(u-.29,yy+k*.37,hh+.27),(u+1.11,yy+k*.37,hh+.27),.045)
             B(oak,(u+.91,yy+k*.37,hh+.27),(u+.91,yy+k*.37,hh-.39),.048)
         hits.append(['deck',ox+u+.42,oz-yy,1.39,.7,oy+hh+.32])
+        hits.append(['box',ox+u-.65,oz-yy,.72,.74,oy+hh-.1,oy+hh+.88])
 finish()
 with open(os.path.join(MODELS_DIR,'fener-hits.json'),'w') as f:json.dump(hits,f)
 

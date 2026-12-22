@@ -3,12 +3,15 @@ import {climate} from './weather.js'
 import {weather as wx} from './swell.js'
 import * as T from 'three'
 import {explorer} from './walk.js'
+import {updateDoors} from './doors.js'
 import {setupFishing} from './fishing.js'
 import {V} from './mesh.js'
 import {buildBoat} from './boat.js'
+import {vessels} from './vessels.js'
 import {createWorld,land,obstacles,seaBounds} from './world.js'
 import {seaScene,wake,height} from './ocean.js'
-import {hud,chart,el,toast} from './hud.js'
+import {hud,chart,el,toast,updateHealth,flashDamage} from './hud.js'
+import {createShark} from './shark.js'
 
 const renderer=new T.WebGLRenderer({canvas:el('sea'),antialias:true,powerPreference:'high-performance'})
 renderer.shadowMap.autoUpdate=false
@@ -47,17 +50,31 @@ function lighting(dt){
 const postfx=postProcessing(renderer,scene)
 const sunDir=V()
 const environment=createWorld(scene)
-const {boat,animate}=buildBoat()
+const vesselKey='pruva.vessel.v1',selector=el('vessel')
+let spec=vessels.fishing
+try{if(localStorage.getItem(vesselKey)==='market')spec=vessels.market}catch{}
+selector.value=spec.id
+// Keep one transform for deck tracking and weather. Cache at most two models.
+const boat=new T.Group(),models=new Map()
+let model
 scene.add(boat)
-const skySystem=climate(scene,boat,toast,postfx.linearOutput)
+const skySystem=climate(scene,boat,toast,postfx.linearOutput,spec)
 const sternLamp = new T.PointLight(0xffb156,0,6,1.3)
-sternLamp.position.set(0,3.98,2.77)
 boat.add(sternLamp)
+function mountVessel(){
+  if(model)boat.remove(model.boat)
+  if(!models.has(spec.id))models.set(spec.id,buildBoat(spec.id))
+  model=models.get(spec.id)
+  boat.add(model.boat)
+  sternLamp.position.set(0,spec.lamp[0],spec.lamp[1])
+  sternLamp.distance=spec.lamp[2]
+}
+mountVessel()
 const sea=seaScene(scene,renderer,postfx.linearOutput,postfx.hdrBoost,sunDir)
 const foam=wake(scene)
-const spawn={x:-50,z:-29.32,v:0,yaw:Math.PI,rudder:0,turn:0}
+const stopped={v:0,rudder:0,turn:0}
 const limit=el('limit')
-const state={...spawn,maxKnots:32}
+const state={...spec.spawn,...stopped,spec,maxKnots:32}
 try{
   const saved=Number(localStorage.getItem('pruva.maxKnots'))
   if(saved>=1&&saved<=500)state.maxKnots=saved
@@ -76,6 +93,33 @@ let elapsed=0,lastImpact=-2
 const canvas=el('sea'),rodButton=el('rod'),hudElement=el('hud')
 const player=explorer(scene,boat,state,keys,beep,stepSound)
 const fishing=setupFishing(scene,player,keys,beep)
+const maxHp=100
+let hp=maxHp,dryTime=0
+const shark=createShark(scene,player,state,{
+  alert(){
+    stepSound('sharkAlert')
+    toast('Köpekbalığı yaklaşıyor!')
+  },
+  bite(dmg){
+    hp=Math.max(0,hp-dmg)
+    dryTime=0
+    flashDamage()
+    player.addJolt(1)
+    stepSound('bite')
+    if(hp===0){
+      Object.assign(state,{v:0,turn:0,rudder:0})
+      respawn()
+      toast('Köpekbalığı saldırısında öldün · Tekneye döndün')
+    }
+  }
+})
+function respawn(){
+  hp=maxHp
+  dryTime=0
+  shark.reset()
+  player.embark()
+  refreshMode()
+}
 function refreshMode(){
   renderer.shadowMap.needsUpdate=true
   const walking=player.active
@@ -103,7 +147,10 @@ function refreshMode(){
 function switchDeck(){
   if(paused || !player.interaction())return
   Object.assign(state,{v:0,turn:0,rudder:0})
-  player.use()
+  if(player.use()==='inline'){
+    el('returnLabel').textContent=player.interaction()
+    return
+  }
   refreshMode()
 }
 function equip(){
@@ -127,8 +174,8 @@ jumpBtn.onpointercancel=()=>player.releaseJump()
 jumpBtn.onclick=e=>{if(!e.detail)jump()}
 el('rod').onclick=equip
 el('recall').onclick=()=>{
-  player.embark()
-  refreshMode()
+  if(overlaps(false))returnToPort()
+  respawn()
   overlay()
 }
 el('deck').onclick=switchDeck
@@ -268,10 +315,50 @@ function resize(){
 window.addEventListener('resize',resize)
 applyGraphics(migrated)
 
+// A wider margin on swaps also covers the corners between collision probes.
+function overlaps(swapping){
+  const margin=swapping?Math.hypot(spec.beam/2,3.6):0
+  for(const station of spec.stations){
+    const x=state.x+station*Math.sin(state.yaw),z=state.z-station*Math.cos(state.yaw)
+    for(const a of land){
+      const dx=x-a.x,dz=z-a.z
+      const radius=swapping?a.r*1.24:a.radius(Math.atan2(dx,dz))
+      if(Math.hypot(dx,dz)<radius+(margin||spec.landRadius))return true
+    }
+    for(const p of obstacles){
+      const dx=Math.max(0,Math.abs(x-p.x)-p.w/2),dz=Math.max(0,Math.abs(z-p.z)-p.d/2)
+      if(Math.hypot(dx,dz)<(margin||spec.pierRadius))return true
+    }
+  }
+  return false
+}
+function returnToPort(){
+  Object.assign(state,spec.spawn,stopped)
+  heave=trim=heel=0
+  foam.reset()
+}
+selector.onchange=()=>{
+  if(!Object.hasOwn(vessels,selector.value)||selector.value===spec.id)return
+  const walking=player.active
+  state.spec=spec=vessels[selector.value]
+  Object.assign(state,stopped)
+  if(overlaps(true))returnToPort()
+  else foam.reset()
+  mountVessel()
+  skySystem.setVessel(spec)
+  heave=trim=heel=orbit=tilt=0
+  zoom=1
+  if(walking)player.embark()
+  refreshMode()
+  try{localStorage.setItem(vesselKey,spec.id)}catch{}
+  overlay()
+  toast('Tekne · '+spec.name)
+}
+
 // The bow, midship and stern are tested independently so a glancing impact can slide.
 function collide(){
   let impact=false
-  for (const station of [-3.55,0,3.66]){
+  for (const station of spec.stations){
     const x=state.x+station*Math.sin(state.yaw)
     const z=state.z-station*Math.cos(state.yaw)
     function push(dx,dz,radius){
@@ -284,11 +371,11 @@ function collide(){
     }
     for(const island of land){
       const dx=x-island.x,dz=z-island.z
-      if(Math.abs(dx)>island.r*1.25+4 || Math.abs(dz)>island.r*1.25+4) continue
-      push(dx,dz,island.radius(Math.atan2(dx,dz))+2.35)
+      if(Math.abs(dx)>island.r*1.25+spec.landRadius || Math.abs(dz)>island.r*1.25+spec.landRadius) continue
+      push(dx,dz,island.radius(Math.atan2(dx,dz))+spec.landRadius)
     }
     for(const pier of obstacles){
-      push(x-clamp(x,pier.x-pier.w/2,pier.x+pier.w/2),z-clamp(z,pier.z-pier.d/2,pier.z+pier.d/2),2.25)
+      push(x-clamp(x,pier.x-pier.w/2,pier.x+pier.w/2),z-clamp(z,pier.z-pier.d/2,pier.z+pier.d/2),spec.pierRadius)
     }
   }
   const dx=state.x-seaBounds.x,dz=state.z-seaBounds.z
@@ -330,28 +417,32 @@ let heave=0,trim=0,heel=0
 function pose(dt){
   const {x,z,yaw,v,turn}=state
   const sin=Math.sin(yaw),cos=Math.cos(yaw)
-  const bow=height(x+4*sin,z-4*cos,t),stern=height(x-4*sin,z+4*cos,t)
-  const port=height(x-1.7*cos,z-1.7*sin,t),starboard=height(x+1.7*cos,z+1.7*sin,t)
+  const {probe,lateral,response,pitchLimit,heelLimit}=spec
+  const bow=height(x+probe*sin,z-probe*cos,t),stern=height(x-probe*sin,z+probe*cos,t)
+  const port=height(x-lateral*cos,z-lateral*sin,t),starboard=height(x+lateral*cos,z+lateral*sin,t)
   const mean=(height(x,z,t)*2+bow+stern+port+starboard)/6
-  heave=damp(heave,mean,9-6.65*wx.gale,dt)
-  trim=damp(trim,clamp((bow-stern)/8,-.27,.27),6.8-4.46*wx.gale,dt)
-  heel=damp(heel,clamp((starboard-port)/3.4,-.31,.31),4.5-2.47*wx.gale,dt)
-  const surface=heave,pitch=trim,roll=heel
+  heave=damp(heave,mean,9-6.65*wx.gale,dt*response)
+  trim=damp(trim,clamp((bow-stern)/(2*probe),-pitchLimit,pitchLimit),6.8-4.46*wx.gale,dt*response)
+  heel=damp(heel,clamp((starboard-port)/(2*lateral),-heelLimit,heelLimit),4.5-2.47*wx.gale,dt*response)
   boat.position.set(x,heave,z)
   const visualSpeed=Math.min(18,v)
-  boat.rotation.set(pitch+visualSpeed*.0026,-yaw,roll+turn*visualSpeed*.019,'YXZ')
-  animate(t,Math.abs(visualSpeed))
+  const roll=heel+turn*visualSpeed*.019*response
+  boat.rotation.set(trim+visualSpeed*.0026*response,-yaw,spec.platform?clamp(roll,-heelLimit,heelLimit):roll,'YXZ')
+  boat.updateMatrixWorld()
+  model.animate(t,Math.abs(visualSpeed))
   if(!drag && Math.abs(v)>.7 && mode!==1) orbit=damp(orbit,0,1.45,dt)
   const angle=yaw+orbit
   if(mode===1){
-    position.set(x+sin*2.91,3.84+surface*.81+trim*1.6,z-cos*2.91)
+    const [forward,eye]=spec.bridge
+    if(spec.platform)boat.localToWorld(position.set(0,eye,-forward))
+    else position.set(x+sin*forward,eye+heave*.81+trim*1.6,z-cos*forward)
     gaze.set(position.x+Math.sin(angle)*45,position.y-9.7-tilt*20,position.z-Math.cos(angle)*45)
   }else{
-    const distance=(mode===0?23+Math.abs(visualSpeed)*.22:39)*zoom*Math.max(1,Math.min(1.62,.86/camera.aspect))
+    const distance=(mode===0?spec.follow+Math.abs(visualSpeed)*.22:spec.overhead)*zoom*Math.max(1,Math.min(1.62,.86/camera.aspect))
     const elevation=mode===0?.274+tilt:1.12+tilt*.5
     const behind=Math.cos(elevation)*distance
-    position.set(x-Math.sin(angle)*behind,2.32+distance*Math.sin(elevation),z+Math.cos(angle)*behind)
-    gaze.set(x+Math.sin(angle)*4,4.43,z-Math.cos(angle)*4)
+    position.set(x-Math.sin(angle)*behind,spec.boomY+distance*Math.sin(elevation),z+Math.cos(angle)*behind)
+    gaze.set(x+Math.sin(angle)*4,spec.targetY,z-Math.cos(angle)*4)
     // Shorten the boom when land would hide the vessel.
     for(let i=1;i<=20;i++){
       const k=i/20
@@ -377,7 +468,7 @@ function pose(dt){
   const focus=player.active?camera.position:boat.position
   sun.target.position.copy(focus).divideScalar(texelSize).round().multiplyScalar(texelSize)
   lighting(dt)
-  sternLamp.intensity=6*Math.max(dusk,wx.mist,wx.gale)
+  sternLamp.intensity=spec.lamp[3]*Math.max(dusk,wx.mist,wx.gale)
 }
 
 let audio,engine,wind,master,motor,waterNoise,seaFilter
@@ -451,6 +542,25 @@ function stepSound(kind,intensity=1){
     gain.gain.exponentialRampToValueAtTime(.0008,at+delay+dur)
     src.connect(flt).connect(gain).connect(master)
     src.start(at+delay,Math.random()*2,dur+.02)
+  }
+  if(kind==='door'){
+    tone(138,58,.19,.28,'triangle')
+    burst(360,1.2,.12,.38)
+    tone(430,275,.23,.045,'triangle',.035)
+    burst(2350,2,.05,.28,.13)
+    return
+  }
+  if(kind==='sharkAlert'){
+    tone(96,51,1.15,.34,'triangle')
+    tone(103,46,1.45,.32,'triangle',.29)
+    burst(156,.8,1.3,.47)
+    return
+  }
+  if(kind==='bite'){
+    tone(158,34,.21,.41,'triangle')
+    burst(740,1.1,.095,.74)
+    burst(1830,.55,.46,.71,.04)
+    return
   }
   if(kind==='thunder'){
     burst(132,.8,2.6,1.65);burst(480,.67,.53,.6)
@@ -535,10 +645,8 @@ el('atlas').onclick=()=>overlay()
 el('cam').onclick=changeCamera
 el('audio').onclick=toggleSound
 el('restart').onclick=()=>{
-  Object.assign(state,spawn)
-  player.embark()
-  refreshMode()
-  foam.reset()
+  returnToPort()
+  respawn()
   orbit=tilt=0;mode=1;zoom=1
   overlay()
 }
@@ -679,6 +787,7 @@ function frame(){
   if(!paused)hud(player.active?player.view:state)
 }
 function advance(dt){
+  updateDoors(dt)
   if(renderer.shadowMap.enabled&&++frameIndex%shadowInterval===0)renderer.shadowMap.needsUpdate=true
   t+=dt
   skySystem.evolve(dt)
@@ -692,6 +801,13 @@ function advance(dt){
     player.look((keys.has('ArrowRight')-keys.has('ArrowLeft'))*scale,(keys.has('ArrowDown')-keys.has('ArrowUp'))*scale)
   }
   pose(dt)
+  shark.update(dt,t,paused)
+  if(player.active&&player.wet)dryTime=0
+  else if(hp<maxHp){
+    dryTime+=dt
+    if(dryTime>=3)hp=Math.min(maxHp,hp+8*dt)
+  }
+  updateHealth(hp,maxHp,shark.active)
   skySystem.update(dt,t,camera,sun,ambient,stepSound)
   foam.update(dt,t,state,camera.position)
   if(audio){

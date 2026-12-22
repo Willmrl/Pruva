@@ -2,6 +2,28 @@ import {shops,unlocked,balance} from './market.js'
 import {land,marks,seaBounds} from './world.js'
 import {tau} from './mesh.js'
 export const el=id=>document.getElementById(id)
+const health=el('healthWrap'),healthFill=el('healthFill'),healthText=el('healthText')
+let shownHp,shownMax,shownDanger,healthColor
+export function updateHealth(hp,maxHp,danger){
+  if(shownDanger!==danger){
+    health.classList.toggle('danger',danger)
+    shownDanger=danger
+  }
+  const value=Math.ceil(hp)
+  if(value===shownHp&&maxHp===shownMax)return
+  if(shownMax!==maxHp)health.setAttribute('aria-valuemax',maxHp)
+  health.setAttribute('aria-valuenow',value)
+  healthText.textContent=value+' / '+maxHp
+  healthFill.style.transform='scaleX('+value/maxHp+')'
+  const color=value<35?'#ff5a47':value<60?'#ffcb65':'#3de0b4'
+  if(color!==healthColor)health.style.setProperty('--hp',color)
+  healthColor=color
+  shownHp=value
+  shownMax=maxHp
+}
+export function flashDamage(){
+  el('damageFlash').animate([{opacity:0},{opacity:1,offset:.09},{opacity:0}],{duration:490})
+}
 const white='#f7fcff',amber='#ffcf6b',navy='#07293f'
 const place=el('place'),cash=el('cash'),notice=el('notice')
 const face=document.createElement('canvas')

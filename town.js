@@ -1,7 +1,7 @@
 import {residence} from './bay.js'
 import * as T from 'three'
 import {kit,V,pick,random,tau,surface} from './mesh.js'
-import {solid,platform} from './terrain.js'
+import {solid,solidCyl,platform} from './terrain.js'
 
 export const towers=[]
 const timber=0x905232,iron=0x19394a,sail=0xffedcc
@@ -85,6 +85,7 @@ export function port(b,obstacles){
   platform(-50,-38,23,5,1.65,'wood')
   platform(-50,-51,5.2,26,1.65,'wood')
   for(const s of [-1,1]){
+    solid(-50+s*2.43,-50,.16,24,1.55,2.50)
     for(let i=0;i<7;i++){
       const x=-50+s*2.43,z=-38-i*4
       b.cyl(0x623f31,x,.65,z,.18,4)
@@ -119,14 +120,25 @@ export function port(b,obstacles){
     const z=-69-i*.52, y=1.62+Math.min(1,i/38)*7.42
     b.box(i%2?0xf6d6a4:0xe3c091,-50,y-1.6,z,4.7,3.2,.52)
     platform(-50,z,4.7,.53,y)
-    for(const s of [-1,1])b.box(0xc79c71,-50+s*2.3,y-.3,z,.31,1.05,.53)
+    for(const s of [-1,1]){
+      const x=-50+s*2.3
+      b.box(0xc79c71,x,y-.3,z,.31,1.05,.53)
+      solid(x,z,.34,.56,y-.85,y+.55)
+    }
     if(i%10===0)lantern(b,-52.28,y+.2,z)
   }
 }
 export function lookout(b,x,y,z,custom=false){
   towers.push({x,y,z})
-  solid(x,z,8.3,8.3,y-1,y+23,true)
-  if(custom){solid(x,z+4.4,2.2,1.23,y-1,y+4);return}
+  if(custom){
+    solidCyl(x,z,5.05,y-1.5,y+2.1,'stone')
+    solidCyl(x,z,3.72,y+2,y+23,'stone')
+    solid(x,z+4.75,2.55,2.35,y-1,y+4.15)
+    return
+  }
+  solidCyl(x,z,4.62,y-1.5,y+2.2,'stone')
+  solidCyl(x,z,3.62,y+2.1,y+23,'stone')
+  solid(x,z+4.55,1.65,.45,y-1,y+3.3)
   b.box(iron,x,y+1.57,z+4.51,1.5,3.2,.16)
   b.box(0x138177,x,y+1.43,z+4.63,1.24,2.86,.12)
   b.cyl(0xeabe69,x,y+2.15,z+4.74,.28,.08,Math.PI/2)
@@ -165,7 +177,7 @@ export function landmark(b,x,z,y,i){
 
 export function square(b,x,z,y){
   platform(x,z,17.86,11.8,y+.025)
-  solid(x,z,4.52,4.52,y,y+2.87,true)
+  solidCyl(x,z,2.48,y-.5,y+2.95,'stone')
   for(const sign of [-1,1]){
     const pz=z+sign*5.4
     b.box(timber,x,y+.51,pz,3,.14,.6)
