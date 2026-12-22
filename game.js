@@ -1,3 +1,4 @@
+import {postProcessing} from './postfx.js'
 import {climate} from './weather.js'
 import {weather as wx} from './swell.js'
 import * as T from 'three'
@@ -17,7 +18,7 @@ scene.matrixAutoUpdate=false
 scene.fog=new T.FogExp2(0xcfeaf5,.00255)
 const camera=new T.PerspectiveCamera(51,1,.16,2100)
 const sun=new T.DirectionalLight(0xffecd2,2.24)
-Object.assign(sun.shadow.camera,{left:-55,right:55,top:55,bottom:-55,near:5,far:280})
+sun.shadow.camera.near=5
 sun.shadow.normalBias=.028
 sun.shadow.bias=-.00017
 const ambient=new T.HemisphereLight(0xd4edff,0xa1bccc,1.83)
@@ -43,14 +44,16 @@ function lighting(dt){
   sun.color.set(0xffecd2).lerp(warmLight,dusk)
   sun.position.copy(sun.target.position).add(sunOffset.set(-70+dusk*88,112-dusk*74,43-132*dusk))
 }
+const postfx=postProcessing(renderer,scene)
+const sunDir=V()
 const environment=createWorld(scene)
 const {boat,animate}=buildBoat()
 scene.add(boat)
-const skySystem=climate(scene,boat,toast)
+const skySystem=climate(scene,boat,toast,postfx.hdrOutput)
 const sternLamp = new T.PointLight(0xffb156,0,6,1.3)
 sternLamp.position.set(0,3.98,2.77)
 boat.add(sternLamp)
-const sea=seaScene(scene,renderer)
+const sea=seaScene(scene,renderer,postfx.hdrOutput,sunDir)
 const foam=wake(scene)
 const spawn={x:-50,z:-29.32,v:0,yaw:Math.PI,rudder:0,turn:0}
 const limit=el('limit')
@@ -150,43 +153,61 @@ cast.onclick=e=>{
 }
 const cameras=['Takip kamerası','Köprüüstü','Kuş bakışı']
 const presets={
-  low:{res:'low',shadows:'off',reflection:'off',ocean:'low',effects:'low',distance:'near'},
-  medium:{res:'medium',shadows:'medium',reflection:'medium',ocean:'medium',effects:'medium',distance:'medium'},
-  high:{res:'high',shadows:'high',reflection:'high',ocean:'high',effects:'high',distance:'far'}
+  low:{res:'low',shadows:'off',reflection:'off',ocean:'low',effects:'low',distance:'near',post:'off'},
+  medium:{res:'medium',shadows:'medium',reflection:'medium',ocean:'medium',effects:'medium',distance:'medium',post:'off'},
+  high:{res:'high',shadows:'high',reflection:'high',ocean:'high',effects:'high',distance:'far',post:'high'},
+  extreme:{res:'extreme',shadows:'extreme',reflection:'extreme',ocean:'extreme',effects:'extreme',distance:'extreme',post:'extreme'}
 }
 const resolutions={
   low:{dpr:.85,maxPx:1_000_000},medium:{dpr:1.1,maxPx:1_600_000},
-  high:{dpr:1.35,maxPx:2_300_000},native:{dpr:1.65,maxPx:3_100_000}
+  high:{dpr:1.35,maxPx:2_300_000},extreme:{dpr:2,maxPx:4_200_000}
 }
 const shadows={
-  low:{type:T.BasicShadowMap,size:512,interval:3},
-  medium:{type:T.PCFShadowMap,size:1024,interval:2},
-  high:{type:T.PCFShadowMap,size:2048,interval:2}
+  low:{type:T.BasicShadowMap,size:512,interval:3,extent:55,far:280},
+  medium:{type:T.PCFShadowMap,size:1024,interval:2,extent:55,far:280},
+  high:{type:T.PCFShadowMap,size:2048,interval:2,extent:55,far:280},
+  extreme:{type:T.PCFSoftShadowMap,size:4096,interval:1,extent:85,far:340}
 }
 const graphicsKey='pruva.graphics.v1',preset=el('gfxPreset')
 const controls={res:el('gfxRes'),shadows:el('gfxShadows'),reflection:el('gfxReflection'),
-  ocean:el('gfxOcean'),effects:el('gfxEffects'),distance:el('gfxDistance')}
+  ocean:el('gfxOcean'),effects:el('gfxEffects'),distance:el('gfxDistance'),post:el('gfxPost')}
 const fields=Object.keys(controls)
-let graphics={...presets.medium},shadowInterval=2,texelSize=110/1024,frameIndex=0,redraw=false
+let graphics={...presets.medium},shadowInterval=2,texelSize=1,frameIndex=0,redraw=false,migrated=false
+function validOption(key,value){
+  return Array.from(controls[key].options).some(o=>o.value===value)
+}
 try{
   const saved=JSON.parse(localStorage.getItem(graphicsKey))
-  if(fields.every(k=>Array.from(controls[k].options).some(o=>o.value===saved?.[k]))){
-    for(const k of fields)graphics[k]=saved[k]
+  if(saved&&typeof saved==='object'&&!Array.isArray(saved)){
+    if(saved.res==='native'){saved.res='extreme';migrated=true}
+    if(saved.ocean==='ultra'){saved.ocean='extreme';migrated=true}
+    if(!validOption('post',saved.post)){
+      const extreme=fields.every(k=>k==='post'||saved[k]==='extreme')
+      saved.post=extreme?'extreme':(['high','extreme'].includes(saved.res)&&['high','extreme'].includes(saved.shadows))?'high':'off'
+      migrated=true
+    }
+    if(fields.every(k=>validOption(k,saved[k]))){
+      for(const k of fields)graphics[k]=saved[k]
+    }
   }
 }catch{}
 function setShadows(level){
   const cfg=shadows[level],map=renderer.shadowMap
   const changed=map.enabled!==!!cfg||(cfg&&map.type!==cfg.type)
   map.enabled=sun.castShadow=!!cfg
+  if(!cfg||sun.shadow.mapSize.x!==cfg.size){
+    sun.shadow.map?.dispose()
+    sun.shadow.map=null
+  }
   if(cfg){
     map.type=cfg.type
     shadowInterval=cfg.interval
-    texelSize=110/cfg.size
-    if(sun.shadow.mapSize.x!==cfg.size){
-      sun.shadow.map?.dispose()
-      sun.shadow.map=null
-      sun.shadow.mapSize.set(cfg.size,cfg.size)
-    }
+    const shadowCam=sun.shadow.camera
+    const {extent,far}=cfg
+    Object.assign(shadowCam,{left:-extent,right:extent,top:extent,bottom:-extent,far})
+    shadowCam.updateProjectionMatrix()
+    texelSize=(shadowCam.right-shadowCam.left)/cfg.size
+    sun.shadow.mapSize.set(cfg.size,cfg.size)
   }
   if(changed)scene.traverse(object=>{
     const material=object.material
@@ -197,10 +218,14 @@ function setShadows(level){
   map.needsUpdate=true
 }
 function applyGraphics(save=true){
+  if(!fields.every(k=>validOption(k,graphics[k])))return
+  graphics.post=postfx.setMode(graphics.post)
   for(const k of fields)controls[k].value=graphics[k]
   preset.value=Object.keys(presets).find(p=>fields.every(k=>presets[p][k]===graphics[k]))||'custom'
   setShadows(graphics.shadows)
   sea.setOceanDetail(graphics.ocean)
+  sea.setAtmosphere(graphics.post)
+  environment.setEffects(graphics.effects)
   foam.setEffects(graphics.effects)
   skySystem.setEffects(graphics.effects)
   environment.setViewDistance(graphics.distance)
@@ -210,11 +235,12 @@ function applyGraphics(save=true){
   }
 }
 preset.onchange=()=>{
-  if(preset.value==='custom')return
+  if(!Object.hasOwn(presets,preset.value))return
   graphics={...presets[preset.value]}
   applyGraphics()
 }
 for(const k of fields)controls[k].onchange=()=>{
+  if(!validOption(k,controls[k].value))return
   graphics[k]=controls[k].value
   applyGraphics()
 }
@@ -225,6 +251,7 @@ function resize(){
   if(canvas.width!==Math.floor(innerWidth*ratio)||canvas.height!==Math.floor(innerHeight*ratio)){
     renderer.setSize(innerWidth,innerHeight,false)
   }
+  postfx.resize(innerWidth,innerHeight,ratio)
   sea.setReflection(graphics.reflection)
   camera.aspect=innerWidth/innerHeight
   camera.fov=player.active?72:mode===1?65:51
@@ -233,7 +260,7 @@ function resize(){
   redraw=true
 }
 window.addEventListener('resize',resize)
-applyGraphics(false)
+applyGraphics(migrated)
 
 // The bow, midship and stern are tested independently so a glancing impact can slide.
 function collide(){
@@ -635,8 +662,12 @@ function frame(){
   if(paused&&!redraw)return
   redraw=false
   if(!paused)advance(dt)
-  environment.update(t,dusk,camera)
-  sea.render(camera,t,state,foam.mesh,dusk)
+  sunDir.subVectors(sun.position,sun.target.position).normalize()
+  if(graphics.post==='extreme')scene.environmentIntensity=.38*(1-.6*Math.max(dusk,wx.gale,wx.mist))
+  environment.update(t,dusk,camera,graphics.post!=='off')
+  sea.prepare(camera,t,state,foam.mesh,dusk)
+  if(graphics.post==='off')renderer.render(scene,camera)
+  else postfx.render(camera,sunDir,dusk,wx)
   fishing.draw(renderer,dusk)
   if(!paused)hud(player.active?player.view:state)
 }

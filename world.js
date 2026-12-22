@@ -207,6 +207,98 @@ function harbour(scene){
   lock(mesh)
   scene.add(mesh)
 }
+function coastalEffects(scene){
+  const group=new T.Group()
+  scene.add(group)
+  scene.userData.mirrorCull.push(group)
+
+  // The two open frusta share one mesh geometry and a feathered light profile.
+  const cone=new T.CylinderGeometry(15,.56,174,48,1,true).translate(0,87,0)
+  const intensity={value:0},clock={value:0},sunset={value:0},glow={value:0}
+  const beamMaterial=new T.ShaderMaterial({
+    name:'LighthouseBeam',transparent:true,blending:T.AdditiveBlending,depthWrite:false,
+    side:T.DoubleSide,forceSinglePass:true,uniforms:{intensity},
+    vertexShader:`
+      varying float axis;
+      varying vec3 eye,surface;
+      void main(){
+        axis=uv.y;
+        vec4 p=modelViewMatrix*vec4(position,1.);
+        eye=-p.xyz;
+        surface=normalMatrix*normal;
+        gl_Position=projectionMatrix*p;
+      }`,
+    fragmentShader:`
+      uniform float intensity;
+      varying float axis;
+      varying vec3 eye,surface;
+      void main(){
+        float facing=abs(dot(normalize(surface),normalize(eye)));
+        float edge=smoothstep(.025,.86,facing);
+        float fade=smoothstep(0.,.018,axis)*(1.-smoothstep(.08,1.,axis));
+        float density=fade*edge*edge/(1.+axis*2.1);
+        gl_FragColor=vec4(1.15,.85,.44,intensity*density);
+      }`
+  })
+  const beams=[0,4,10].map(index=>{
+    const {tower,h}=land[index],beamGroup=new T.Group()
+    beamGroup.position.set(tower.x,h+24.7,tower.z)
+    for(const side of [-1,1]){
+      const beam=new T.Mesh(cone,beamMaterial)
+      beam.rotation.z=side*Math.PI/2
+      beamGroup.add(beam)
+    }
+    group.add(beamGroup)
+    return beamGroup
+  })
+  const seeds=new Float32Array(600*3)
+  for(let i=0;i<seeds.length;i++)seeds[i]=Math.random()
+  const geometry=new T.BufferGeometry()
+  geometry.setAttribute('position',new T.BufferAttribute(seeds,3))
+  const motes=new T.Points(geometry,new T.ShaderMaterial({
+    name:'CoastalMotes',transparent:true,depthWrite:false,blending:T.AdditiveBlending,
+    uniforms:{clock,sunset,glow},
+    vertexShader:`
+      uniform float clock;
+      varying float opacity;
+      void main(){
+        vec3 box=vec3(40.,14.,40.);
+        float phase=position.x*51.+position.z*33.;
+        vec3 drift=vec3(clock*.17+.46*sin(phase+clock*.55),.56*sin(phase+clock*.72),.31*cos(phase+clock*.41));
+        vec3 p=mod(position*box+drift-cameraPosition+.5*box,box)-.5*box;
+        float d=length(p);
+        opacity=smoothstep(.7,2.7,d)*(1.-smoothstep(9.,20.,d))*(1.-smoothstep(5.,7.,abs(p.y)));
+        opacity*=.6+.4*sin(phase+clock*1.38);
+        gl_PointSize=clamp((14.+position.y*18.)/max(1.,d),1.4,7.);
+        gl_Position=projectionMatrix*viewMatrix*vec4(cameraPosition+p,1.);
+      }`,
+    fragmentShader:`
+      uniform float sunset,glow;
+      varying float opacity;
+      void main(){
+        vec2 p=2.*gl_PointCoord-1.;
+        float falloff=max(0.,1.-dot(p,p));
+        vec3 tint=mix(vec3(1.,.88,.53),vec3(1.,.59,.24),sunset);
+        gl_FragColor=vec4(tint,opacity*glow*falloff*falloff);
+      }`
+  }))
+  motes.frustumCulled=false
+  group.add(motes)
+  function update(t,dusk,strength,hdrActive){
+    intensity.value=(hdrActive?.52:.34)*T.MathUtils.smoothstep(strength,.08,1)
+    for(let i=0;i<beams.length;i++){
+      const beamGroup=beams[i]
+      beamGroup.visible=strength>.08
+      if(beamGroup.visible)beamGroup.rotation.y=t*.55+i*2.1
+    }
+    motes.visible=wx.rain<.35
+    clock.value=t
+    sunset.value=dusk
+    glow.value=(hdrActive?.61:.47)*(1-.88*wx.mist)*(1-wx.rain/.35)
+  }
+  return {group,update}
+}
+
 export function createWorld(scene){
   ;[...marks,...islets].forEach((data,i)=>buildIsland(scene,data,i))
   harbour(scene)
@@ -321,12 +413,18 @@ export function createWorld(scene){
     light(tower.x,h+24.7,tower.z+2.1,19)
   }
   for(const s of [-1,1])for(let i=0;i<2;i++)light(-50+s*(i?13:3.61),4.83,i?-59.5:-61.5,5)
-  let range=800,detailRange=68
-  function setViewDistance(level){
-    range={near:500,medium:800,far:1200}[level]
-    detailRange={near:40,medium:68,far:105}[level]
+  let coastFX
+  function setEffects(level){
+    if(level==='extreme')coastFX??=coastalEffects(scene)
+    if(coastFX)coastFX.group.visible=level==='extreme'
   }
-  function update(t,dusk,camera){
+  let range=800,detailRange=68,liveRange=600
+  function setViewDistance(level){
+    range={near:500,medium:800,far:1200,extreme:1800}[level]
+    detailRange={near:40,medium:68,far:105,extreme:160}[level]
+    liveRange=level==='extreme'?950:600
+  }
+  function update(t,dusk,camera,hdrActive){
     const {x,z}=camera.position
     const limit=range/(1+wx.mist*range/80)
     const detail=detailRange*(1-.65*wx.mist)
@@ -344,7 +442,14 @@ export function createWorld(scene){
     // The decorative horizon must never turn into a navigable mountain range.
     mountains.position.set(camera.position.x,0,camera.position.z)
     cloud.position.copy(mountains.position)
-    lights.forEach((l,i)=>l.material.opacity=Math.max(dusk,wx.gale,wx.mist)*Math.exp(-wx.mist*l.position.distanceTo(camera.position)*.021)*(i<3?.95+.44*Math.sin(2*t+i):.74))
+    const strength=Math.max(dusk,wx.gale,wx.mist)
+    if(coastFX?.group.visible)coastFX.update(t,dusk,strength,hdrActive)
+    lights.forEach((l,i)=>{
+      const pulse=i<3?.95+.44*Math.sin(2*t+i):.74
+      const visibility=Math.exp(-wx.mist*l.position.distanceTo(camera.position)*.021)
+      l.material.opacity=strength*visibility*pulse*(hdrActive?1.08:1)
+      l.material.color.setScalar(hdrActive?1.45:1)
+    })
     cloud.material.emissive.setRGB(.32+.36*dusk,.27-.12*dusk,.18-.066*dusk)
     mountains.material.color.setRGB(.42-.056*dusk,.68-.49*dusk,.82-.61*dusk)
     mountains.material.color.lerp(scene.fog.color,Math.min(1,wx.rain+wx.mist*2))
@@ -352,12 +457,12 @@ export function createWorld(scene){
     for(const mill of mills)mill.rotation.z=t*.48
     cloud.rotation.y=t*.001
     yachts.forEach((m,i)=>{
-      if((x-m.position.x)**2+(z-m.position.z)**2>600*600)return
+      if((x-m.position.x)**2+(z-m.position.z)**2>liveRange*liveRange)return
       m.rotation.z=.064*Math.cos(1.33*t+i)
       m.position.y=waterLevel(m.position.x,m.position.z,t)*.84
     })
     buoys.forEach((m,i)=>{
-      if((x-m.position.x)**2+(z-m.position.z)**2>600*600)return
+      if((x-m.position.x)**2+(z-m.position.z)**2>liveRange*liveRange)return
       m.position.y=waterLevel(m.position.x,m.position.z,t)
       m.rotation.z=.12*Math.cos(t*2+i*3)
     })
@@ -375,7 +480,7 @@ export function createWorld(scene){
     }
     flockMesh.instanceMatrix.needsUpdate=true
   }
-  return {update,setViewDistance}
+  return {update,setViewDistance,setEffects}
 }
 // Rasterise the same 64-sided rings used to build the sand mesh.
 // Red: distance from waterline, green: beach elevation, blue: shallow shelf.

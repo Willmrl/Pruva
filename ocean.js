@@ -41,36 +41,82 @@ function rippleMap(){
   return tex
 }
 
-export function seaScene(scene,renderer){
-  const sunset={value:0}
+export function seaScene(scene,renderer,hdrOutput,sunDirection){
+  const sunset={value:0},sunDir={value:sunDirection}
+  const extremeOcean={value:0},extremeSky={value:0},mirroring={value:0}
+  function setAtmosphere(level){
+    extremeSky.value=level==='extreme'?1:0
+  }
   const windMap={value:rippleMap()}
   const weather={value:new T.Vector4()},cloudiness={value:0},time={value:0},air={value:new T.Vector3()}
   const sky=new T.Mesh(new T.SphereGeometry(1400,32,24),new T.ShaderMaterial({
-    side:T.BackSide,depthWrite:false,uniforms:{dusk:sunset,weather,cloudiness,windMap,time,air},
+    side:T.BackSide,depthWrite:false,uniforms:{dusk:sunset,weather,cloudiness,windMap,time,air,
+      sunDir,hdrOutput,extremeSky,mirroring},
     vertexShader:`varying vec3 dir;
       void main(){dir=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
-    fragmentShader:`varying vec3 dir;uniform float dusk,cloudiness,time;
+    fragmentShader:`varying vec3 dir;uniform float dusk,cloudiness,time,hdrOutput,extremeSky,mirroring;
+      uniform vec3 sunDir;
       uniform vec4 weather;
       uniform vec3 air;
       uniform sampler2D windMap;
       void main(){
         vec3 d=normalize(dir);
-        float glow=max(0.,dot(d,normalize(vec3(-.63,.48,-.65))));
-        vec3 sky=mix(vec3(.83,.9,.94),vec3(.15,.65,.91),pow(clamp(d.y*1.64,0.,1.),.58));
-        sky=mix(sky,vec3(.08,.38,.75),smoothstep(.35,.95,d.y));
-        sky+=vec3(1.,.79,.52)*(.35*pow(glow,12.)+.8*pow(glow,180.)+.9*smoothstep(.998,.999,glow));
-        vec3 sunset=mix(vec3(1.,.69,.45),vec3(.82,.36,.43),smoothstep(.0,.24,d.y));
-        sunset=mix(sunset,vec3(.16,.17,.43),smoothstep(.14,.58,d.y));
-        float dotSun=max(0.,dot(d,normalize(vec3(-.044,.123,-1.))));
-        sunset+=vec3(.6,.33,.06)*pow(dotSun,60.)+vec3(.7,.64,.42)*smoothstep(.99914,.99932,dotSun);
-        vec3 clearSky=mix(sky,sunset,dusk);
+        float mu=clamp(dot(d,sunDir),-1.,1.);
+        float glow=max(0.,mu);
+        float sunDisc=smoothstep(.99924,.99957,glow);
+        float altitude=max(d.y,0.);
+        vec3 amber=mix(vec3(1.,.92,.73),vec3(1.,.57,.22),dusk);
+        vec3 clearSky;
+        if(extremeSky>.5){
+          // Rayleigh phase and forward Mie lobe through a longer horizon path.
+          float horizon=exp(-altitude*5.);
+          float rayleigh=.75*(1.+mu*mu);
+          float mie=.19/pow(1.81-1.8*mu,1.5);
+          vec3 zenith=mix(vec3(.065,.43,.82),vec3(.145,.12,.38),dusk);
+          vec3 low=mix(vec3(.44,.83,.91),vec3(.97,.40,.32),dusk);
+          clearSky=mix(zenith,low,horizon);
+          clearSky+=vec3(.105,.19,.24)*rayleigh*horizon*(1.-.76*dusk);
+          clearSky+=amber*(.16*mie/(1.+.31*mie)+horizon*(.055+.28*dusk));
+          clearSky=mix(air,clearSky,smoothstep(0.,.07,altitude));
+          vec2 q=d.xz/(altitude+.19)*.089;
+          vec2 wind=time*vec2(.0017,.0009);
+          float broad=texture2D(windMap,q-wind).b;
+          float fine=texture2D(windMap,q.yx*2.83-wind.yx*1.7).b;
+          float veil=texture2D(windMap,q*5.4-wind*2.2).b;
+          float density=.60*broad+.28*fine+.12*veil;
+          float clouds=smoothstep(.59,.84,density)*smoothstep(.025,.23,altitude);
+          float rim=pow(glow,7.)*(1.-smoothstep(.64,.84,density));
+          vec3 base=mix(vec3(.65,.78,.89),vec3(.42,.32,.54),dusk);
+          vec3 lit=mix(vec3(.98,.98,.95),vec3(1.,.63,.46),dusk);
+          vec3 cloud=mix(base,lit,smoothstep(.23,.79,fine))+.23*rim*amber;
+          clearSky=mix(clearSky,cloud,clouds*.82);
+          sunDisc*=1.-clouds*.88;
+        }else{
+          vec3 sky=mix(vec3(.83,.9,.94),vec3(.15,.65,.91),pow(clamp(d.y*1.64,0.,1.),.58));
+          sky=mix(sky,vec3(.08,.38,.75),smoothstep(.35,.95,d.y));
+          sky+=vec3(1.,.79,.52)*(.35*pow(glow,12.)+.48*pow(glow,180.));
+          vec3 sunset=mix(vec3(1.,.69,.45),vec3(.82,.36,.43),smoothstep(.0,.24,d.y));
+          sunset=mix(sunset,vec3(.16,.17,.43),smoothstep(.14,.58,d.y));
+          sunset+=vec3(.6,.33,.06)*pow(glow,60.);
+          clearSky=mix(sky,sunset,dusk);
+        }
+        float stormMix=min(1.,cloudiness*1.25+weather.z);
         if(cloudiness>.001){
           vec2 uv=d.xz/(.28+max(.0,d.y))*.149-time*vec2(.009,.005);
           float n=texture2D(windMap,uv).b*.55+texture2D(windMap,uv.yx*2.43).b*.31+texture2D(windMap,uv*5.1).b*.14;
           vec3 storm=mix(vec3(.17,.255,.33),vec3(.052,.083,.138),weather.y);
-          storm+=vec3(.34,.37,.41)*smoothstep(.22,.82,n)+weather.w*.54;
+          storm+=vec3(.34,.37,.41)*smoothstep(.22,.82,n);
           storm=mix(air,storm,smoothstep(.0,.41,d.y)*(1.-weather.z*.82));
-          clearSky=mix(clearSky,storm,min(1.,cloudiness*1.25+weather.z));
+          clearSky=mix(clearSky,storm,stormMix);
+        }
+        sunDisc*=1.-stormMix;
+        if(hdrOutput>.5){
+          clearSky=pow(clamp(clearSky,0.,1.),vec3(2.2));
+          clearSky+=amber*(2.2*sunDisc)+weather.w*vec3(.9,1.,1.24);
+        }else{
+          clearSky+=amber*sunDisc+weather.w*.54;
+          // The mirror's sRGB framebuffer encodes linear shader output on write.
+          if(mirroring>.5)clearSky=sRGBTransferEOTF(vec4(clearSky,1.)).rgb;
         }
         gl_FragColor=vec4(clearSky,1.);
       }`
@@ -78,7 +124,7 @@ export function seaScene(scene,renderer){
   scene.add(sky)
   const mirror=new T.PerspectiveCamera()
   const clipWater=[new T.Plane(V(0,1,0),.04)]
-  let target,reflection='off',mirrorAge=0
+  let target,reflection='off',mirrorAge=0,mirrorRange=480
   const mirrorMap={value:null},mirrorMix={value:0}
   function setReflection(level){
     reflection=level
@@ -89,16 +135,18 @@ export function seaScene(scene,renderer){
       target=mirrorMap.value=null
       return
     }
-    const low=level==='low',width=low?384:512
+    const low=level==='low',extreme=level==='extreme'
+    const width=extreme?1024:low?384:512
+    mirrorRange=extreme?900:480
     if(target?.width===width)return
     target?.dispose()
-    target=new T.WebGLRenderTarget(width,low?224:288)
+    target=new T.WebGLRenderTarget(width,extreme?576:low?224:288,{colorSpace:T.SRGBColorSpace})
     mirrorMap.value=target.texture
   }
   const coast=shoreline()
   const mirrorProjection=new T.Matrix4()
   const material=new T.ShaderMaterial({
-    uniforms:{weather,cloudiness,windMap,air,drive:{value:0},dusk:sunset,time,mirrorMap,mirrorMix,mirrorProjection:{value:mirrorProjection},
+    uniforms:{weather,cloudiness,windMap,air,sunDir,hdrOutput,extremeOcean,drive:{value:0},dusk:sunset,time,mirrorMap,mirrorMix,mirrorProjection:{value:mirrorProjection},
       coast:{value:coast.texture},coastCenter:{value:coast.center},size:{value:coastSize},boat:{value:new T.Vector4()}},
     vertexShader:`
       uniform float time,size,drive;
@@ -139,7 +187,8 @@ export function seaScene(scene,renderer){
         gl_Position=projectionMatrix*viewMatrix*vec4(world,1.);
       }`,
     fragmentShader:`
-      uniform float time,size,dusk,drive,cloudiness;
+      uniform float time,size,dusk,drive,cloudiness,hdrOutput,extremeOcean;
+      uniform vec3 sunDir;
       uniform vec4 weather;
       uniform vec3 air;
       uniform vec2 coastCenter;
@@ -194,21 +243,44 @@ export function seaScene(scene,renderer){
         float facing=clamp(dot(normal,view),0.,1.);
         float f1=1.-facing,f2=f1*f1;
         float fresnel=.045+.955*f2*f2;
-        vec3 light=normalize(mix(vec3(-.63,.48,-.65),vec3(-.044,.123,-1.),dusk));
+        vec3 light=sunDir;
         vec3 ray=reflect(-view,normal);
         float sun=clamp(dot(ray,light),0.,1.);
         float crest=smoothstep(.22,.94,world.y+fleck*.26);
         float scatter=crest*pow(max(0.,dot(view,-light)),2.);
         vec3 deep=mix(vec3(.012,.155,.25),vec3(.012,.44,.54),clamp(.25+facing*.35+world.y*.24+a.z*.15,0.,1.));
         vec3 color=mix(deep,vec3(.018,.65,.67),shelf*.88);
-        color+=vec3(.025,.22,.185)*(scatter+.32*crest);
-        float sand=(1.-smoothstep(.0,1.48,depth))*shelf;
-        float caustic=0.;
-        if(sand>.001){
-          float band=max(0.,1.-abs(a.z+b.z*.63+c.z*.19)*5.);
-          caustic=band*band*band;
+        if(extremeOcean>.5){
+          // Beach elevation saturates below 1.28 m. Extend the optical path
+          // down the shelf using the shoreline field beyond the sand.
+          float waterDepth=max(0.,depth)+19.*pow(1.-shelf,1.65);
+          float path=waterDepth/(.66+.34*facing);
+          vec3 transmission=exp(-vec3(.92,.22,.105)*path);
+          vec3 sand=vec3(.78,.87,.68);
+          if(shelf>.08&&nearWater>.001){
+            vec2 bedUV=p+normal.xz*.45+view.xz*min(waterDepth,4.)*.28;
+            float layer1=texture2D(windMap,bedUV*.105+vec2(.019,-.011)*t+b.xy*.045).b;
+            float layer2=texture2D(windMap,bedUV.yx*.181-vec2(.013,.018)*t+a.xy*.038).b;
+            vec2 bands=1.-smoothstep(vec2(0.),vec2(.105),abs(vec2(layer1,layer2)-.5));
+            float caustics=dot(bands*bands,vec2(.19,.13))+.21*bands.x*bands.y;
+            sand+=vec3(.72,1.,.87)*caustics*nearWater*(1.-cloudiness)*shelf;
+          }
+          vec3 sea=mix(vec3(.018,.19,.37),vec3(.016,.55,.63),shelf);
+          sea+=vec3(.008,.104,.115)*(facing+.42*world.y+.23*a.z);
+          color=mix(sea,sand,transmission);
+          float backlight=pow(max(0.,dot(view,-light+normal*.35)),3.);
+          float thin=crest*(.46+.54*smoothstep(.1,.62,compression));
+          color+=vec3(.035,.41,.29)*thin*(.16+backlight)*(1.-cloudiness);
+        }else{
+          color+=vec3(.025,.22,.185)*(scatter+.32*crest);
+          float sand=(1.-smoothstep(.0,1.48,depth))*shelf;
+          float caustic=0.;
+          if(sand>.001){
+            float band=max(0.,1.-abs(a.z+b.z*.63+c.z*.19)*5.);
+            caustic=band*band*band;
+          }
+          color=mix(color,vec3(.72,.84,.64)+vec3(.21,.16,.1)*caustic,sand*.86);
         }
-        color=mix(color,vec3(.72,.84,.64)+vec3(.21,.16,.1)*caustic,sand*.86);
         color*=.86+.18*dot(normal,light);
         color*=mix(vec3(1.),vec3(.62,.46,.64),dusk);
         vec3 haze=mix(vec3(.49,.73,.83),vec3(.86,.44,.34),dusk);
@@ -221,14 +293,26 @@ export function seaScene(scene,renderer){
           vec4 clip=mirrorProjection*vec4(p.x,0.,p.y,1.);
           vec2 mirrorUV=clip.xy/clip.w*.5+.5+slope*vec2(.165,.32);
           reflection=texture2D(mirrorMap,clamp(mirrorUV,.002,.998)).rgb;
-          reflection=pow(max(reflection,vec3(0.)),vec3(.64));
+          reflection=sRGBTransferOETF(vec4(reflection,1.)).rgb;
         }
         reflection=mix(reflection,haze,smoothstep(15.,145.,dist)*.73);
         color=mix(color,reflection,.098+.62*fresnel);
         color=mix(color,color*vec3(.52,.62,.72)+vec3(.019,.037,.052),cloudiness);
+        float waveGlitter=0.;
+        vec3 sunlight=mix(vec3(1.,.95,.78),vec3(1.,.49,.166),dusk);
         if(sun>.001&&cloudiness<.999){
-          color+=(1.-cloudiness)*mix(vec3(1.,.95,.78),vec3(1.,.49,.166),dusk)*
-            (.15*pow(sun,18.)+.51*pow(sun,160.)+2.6*pow(sun,1150.));
+          color+=(1.-cloudiness)*sunlight*(.15*pow(sun,18.)+.51*pow(sun,160.));
+          waveGlitter=pow(sun,1150.);
+          if(extremeOcean>.5&&sun>.5&&cloudiness<.99){
+            vec3 facet=normalize(normal+vec3(c.x,0.,c.y)*.19+vec3(capillary.x,0.,capillary.y)*.11);
+            float nh=clamp(dot(facet,normalize(view+light)),0.,1.);
+            // Normalized GGX peak, broadened as individual ripples recede.
+            float alpha2=mix(.0016,.00022,nearWater);
+            float peak=alpha2/(1.+(alpha2-1.)*nh*nh);
+            waveGlitter=min(1.,.38*waveGlitter+1.38*peak*peak);
+          }
+          waveGlitter*=2.6*(1.-cloudiness);
+          if(hdrOutput<.5)color+=sunlight*waveGlitter;
         }
         if(nearWater>.001){
           // Retreating wash, a breaking front and a fine lace edge at the sand.
@@ -247,12 +331,19 @@ export function seaScene(scene,renderer){
           color*=.56+.44*smoothstep(.83,1.6,edge);
           foam+=max(0.,1.-abs(edge-1.)*5.)*(.18+speed)*foamPattern;
           foam+=smoothstep(.18,.85,foamPattern)*(ridge*1.55+trail*.83);
+          waveGlitter*=1.-clamp(foam,0.,1.)*nearWater;
           color=mix(color,mix(vec3(.94,1.,.99),vec3(.94,.73,.57),dusk),clamp(foam,0.,1.)*nearWater);
         }
-        color=mix(color,mix(vec3(.77,.88,.92),vec3(1.,.69,.48),dusk),1.-exp(-dist*dist*.000012));
+        float distanceFade=exp(-dist*dist*.000012);
+        color=mix(mix(vec3(.77,.88,.92),vec3(1.,.69,.48),dusk),color,distanceFade);
         float fogDensity=.0045*weather.x+.003*weather.y+.036*weather.z;
-        color+=weather.w*vec3(.18,.24,.3);
-        color=mix(color,air,1.-exp(-dist*dist*fogDensity*fogDensity));
+        float visibility=exp(-dist*dist*fogDensity*fogDensity);
+        color=mix(air,color,visibility);
+        if(hdrOutput>.5){
+          color=pow(max(color,vec3(0.)),vec3(2.2));
+          color+=sunlight*waveGlitter*visibility*distanceFade;
+          color+=weather.w*vec3(.35,.49,.66)*visibility;
+        }else color+=weather.w*vec3(.18,.24,.3)*visibility;
         gl_FragColor=vec4(color,1.);
       }`
   })
@@ -266,7 +357,8 @@ export function seaScene(scene,renderer){
   }
   const water=new T.Mesh(oceanGrid(140),material)
   function setOceanDetail(level){
-    const n={low:96,medium:140,high:176,ultra:220}[level]
+    extremeOcean.value=level==='extreme'?1:0
+    const n={low:96,medium:140,high:176,extreme:280}[level]
     const previous=water.geometry
     if(previous.parameters.widthSegments===n)return
     water.geometry=oceanGrid(n)
@@ -282,12 +374,12 @@ export function seaScene(scene,renderer){
   }
   function hideDistant(list,eye){
     for(const {mesh,x,z,r} of list){
-      if((eye.x-x)**2+(eye.z-z)**2>(480+r)**2)hide(mesh)
+      if((eye.x-x)**2+(eye.z-z)**2>(mirrorRange+r)**2)hide(mesh)
     }
   }
   function reflectScene(camera,effects){
     camera.getWorldDirection(look)
-    if(reflection!=='high'&&++mirrorAge<2&&camera.position.distanceToSquared(lastEye)<=.36&&look.dot(lastLook)>=.995)return
+    if(reflection!=='high'&&reflection!=='extreme'&&++mirrorAge<2&&camera.position.distanceToSquared(lastEye)<=.36&&look.dot(lastLook)>=.995)return
     mirrorAge=0
     lastLook.copy(look)
     lastEye.copy(camera.position)
@@ -300,20 +392,24 @@ export function seaScene(scene,renderer){
     const {mirrorHide,mirrorCull,islands,staticMeshes}=scene.userData
     const {shadowMap,clippingPlanes}=renderer
     const {autoUpdate,needsUpdate}=shadowMap
-    const previous=renderer.getRenderTarget()
+    const previous=renderer.getRenderTarget(),hdr=hdrOutput.value
     try{
+      hdrOutput.value=0
+      mirroring.value=1
       hide(water)
       hide(effects)
       for(const object of mirrorHide)hide(object)
       for(const object of mirrorCull)hide(object)
-      hideDistant(islands,lastEye)
-      hideDistant(staticMeshes,lastEye)
+      hideDistant(islands,camera.position)
+      hideDistant(staticMeshes,camera.position)
       // Leave pending shadow work for the complete scene.
       shadowMap.autoUpdate=shadowMap.needsUpdate=false
       renderer.setRenderTarget(target)
       renderer.clippingPlanes=clipWater
       renderer.render(scene,mirror)
     }finally{
+      hdrOutput.value=hdr
+      mirroring.value=0
       while(hidden.length){
         const visible=hidden.pop()
         hidden.pop().visible=visible
@@ -324,11 +420,12 @@ export function seaScene(scene,renderer){
       renderer.setRenderTarget(previous)
     }
   }
-  function render(camera,t,state,effects,dusk){
+  function prepare(camera,t,state,effects,dusk){
     weather.value.set(wx.rain,wx.gale,wx.mist,wx.flash)
     cloudiness.value=wx.cover
     const fog=scene.fog.color
-    air.value.set(Math.pow(fog.r,.455),Math.pow(fog.g,.455),Math.pow(fog.b,.455))
+    // Both shaders mix fog in their display palette before the HDR conversion.
+    air.value.set(fog.r**(1/2.2),fog.g**(1/2.2),fog.b**(1/2.2))
     sunset.value=dusk
     coast.update(camera.position)
     sky.position.copy(camera.position)
@@ -337,9 +434,8 @@ export function seaScene(scene,renderer){
     material.uniforms.drive.value=T.MathUtils.clamp(state.v/15,-1,1)
     material.uniforms.boat.value.set(state.x,state.z,Math.cos(state.yaw),Math.sin(state.yaw))
     if(reflection!=='off')reflectScene(camera,effects)
-    renderer.render(scene,camera)
   }
-  return {render,setReflection,setOceanDetail}
+  return {prepare,setReflection,setOceanDetail,setAtmosphere}
 }
 
 export function wake(scene){
@@ -352,7 +448,7 @@ export function wake(scene){
   fade.addColorStop(1,'#ffffff00')
   ctx.fillStyle=fade
   ctx.fillRect(0,0,64,64)
-  const count=2400
+  const count=3400
   const mesh=new T.InstancedMesh(new T.PlaneGeometry(1,1).rotateX(-Math.PI/2),
     new T.MeshBasicMaterial({map:new T.CanvasTexture(canvas),transparent:true,depthWrite:false,opacity:.42}),count)
   const particles=Array.from({length:count},()=>({life:0}))
@@ -365,7 +461,7 @@ export function wake(scene){
   scene.add(mesh)
   let cursor=0,budget=0,active=0,cap=count,frameIndex=0
   function setEffects(level){
-    cap={low:700,medium:1400,high:2400}[level]
+    cap={low:700,medium:1400,high:2400,extreme:3400}[level]
     active=Math.min(active,cap)
     mesh.count=active
   }
@@ -395,7 +491,7 @@ export function wake(scene){
     }
     const power=Math.min(1,Math.abs(state.v)/13)
     const sin=Math.sin(state.yaw),cos=Math.cos(state.yaw)
-    budget+=dt*985*power*(cap/count)
+    budget+=dt*985*power*(cap/2400)
     if(!active&&budget<1){
       if(mesh.count)mesh.count=0
       return

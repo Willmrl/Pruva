@@ -8,7 +8,7 @@ const profiles={
 }
 const cycle=['clear','rain','storm','rain','fog','clear','fog']
 const durations=[75,48,64,34,55,108,45]
-export function climate(scene,boat,toast){
+export function climate(scene,boat,toast,hdrOutput){
  const menu=document.getElementById('weather')
  const lightning=document.getElementById('lightning')
  lightning.checked=!matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -43,20 +43,20 @@ export function climate(scene,boat,toast){
  // Wind-driven streaks in a repeating volume, independent of camera rotation.
  let rainScale=1
  function setEffects(level){
-   rainScale={low:.35,medium:.65,high:1}[level]
+   rainScale={low:.25,medium:.45,high:.70,extreme:1}[level]
    updateRainRange()
  }
  function updateRainRange(){
    drops.setDrawRange(0,2*Math.floor(count*wx.rain*rainScale))
  }
- const count=5200,coords=new Float32Array(count*6)
+ const count=7500,coords=new Float32Array(count*6)
  for(let i=0;i<coords.length;i+=6){
    for(let j=0;j<3;j++)coords[i+j]=coords[i+j+3]=Math.random()
  }
  const drops=new T.BufferGeometry()
  drops.setAttribute('position',new T.BufferAttribute(coords,3))
  const rain=new T.LineSegments(drops,new T.ShaderMaterial({
-   transparent:true,depthWrite:false,uniforms:{clock:{value:0},strength:{value:0},gust:{value:0}},
+   transparent:true,depthWrite:false,uniforms:{hdrOutput,clock:{value:0},strength:{value:0},gust:{value:0}},
    vertexShader:`
    uniform float clock,strength,gust;
    varying float opacity;
@@ -70,7 +70,11 @@ export function climate(scene,boat,toast){
      opacity=strength*(.1+.28*endPt)*smoothstep(1.,4.,d)*(1.-smoothstep(9.,17.,d));
      gl_Position=projectionMatrix*viewMatrix*vec4(cameraPosition+p,1.);
    }`,
-   fragmentShader:`varying float opacity;void main(){gl_FragColor=vec4(.76,.89,1.,opacity);}`
+   fragmentShader:`varying float opacity;uniform float hdrOutput;
+     void main(){
+       vec3 color=vec3(.76,.89,1.);
+       gl_FragColor=vec4(hdrOutput>.5?pow(color,vec3(2.2)):color,opacity);
+     }`
  }))
  rain.frustumCulled=false
  rain.renderOrder=6
@@ -106,11 +110,11 @@ export function climate(scene,boat,toast){
  const drop=new T.Object3D()
  // A shallow sheet of aerated water spreads over the aft planks and drains away.
  const wash=new T.Mesh(new T.PlaneGeometry(3.37,2.92).rotateX(-Math.PI/2),new T.ShaderMaterial({
-   uniforms:{age:{value:9},side:{value:1},strength:{value:0},wet:{value:0}},
+   uniforms:{hdrOutput,age:{value:9},side:{value:1},strength:{value:0},wet:{value:0}},
    transparent:true,depthWrite:false,
    vertexShader:`varying vec2 plane;
      void main(){plane=position.xz;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
-   fragmentShader:`varying vec2 plane;uniform float age,side,strength,wet;
+   fragmentShader:`varying vec2 plane;uniform float age,side,strength,wet,hdrOutput;
      float grain(vec2 p){
        vec3 q=fract(p.xyx*vec3(.1031,.1030,.0973));
        q+=dot(q,q.yzx+33.33);
@@ -133,12 +137,14 @@ export function climate(scene,boat,toast){
        float froth=max(1.-smoothstep(.2,.87,front),smoothstep(.48,.74,noise));
        froth*=smoothstep(.18,.66,noise);
        vec3 water=mix(vec3(.09,.31,.36),vec3(.89,.96,1.),froth);
-       gl_FragColor=vec4(mix(vec3(.06,.18,.21),water,coverage),.18*wet+coverage*(.33+froth*.39));
+       vec3 color=mix(vec3(.06,.18,.21),water,coverage);
+       gl_FragColor=vec4(hdrOutput>.5?pow(color,vec3(2.2)):color,.18*wet+coverage*(.33+froth*.39));
      }`
  }))
  wash.position.set(0,1.779,3.51)
  wash.renderOrder=2
  boat.add(wash)
+ scene.userData.mirrorHide.push(wash)
  let cursor=0,activeSpray=0
  function breakWave(dt,t,sound){
    const film=wash.material.uniforms
