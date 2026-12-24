@@ -1,3 +1,4 @@
+import {villagers} from './villagers.js'
 import {weather as wx,setShelf,height as waterLevel} from './swell.js'
 import {unlocked} from './market.js'
 import {waterfront} from './waterfront.js'
@@ -303,6 +304,7 @@ export function createWorld(scene){
   ;[...marks,...islets].forEach((data,i)=>buildIsland(scene,data,i))
   harbour(scene)
   waterfront(scene)
+  const updateVillagers=villagers(scene)
   mills.push(scene.getObjectByName("Meltem"))
   const radarBox=scene.getObjectByName('Radar')
   solid(-102.57,-109.52,.96,1.32,9.5,11.4)
@@ -438,6 +440,7 @@ export function createWorld(scene){
     for(const a of scene.userData.staticMeshes){
       a.mesh.visible=(x-a.x)**2+(z-a.z)**2<(limit+a.r)**2
     }
+    updateVillagers(t,camera,detail)
     radarBox.visible=!unlocked()
     campLight.intensity=campLight.position.distanceToSquared(camera.position)<1800?7+2*Math.sin(t*9)+Math.sin(t*15):0
     scene.userData.updateRoom(camera.position)

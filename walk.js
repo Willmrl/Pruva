@@ -1,3 +1,4 @@
+import {shipFloor,deckArea,sheltered} from './shipDeck.js'
 import * as T from 'three'
 import {V} from './mesh.js'
 import {service,trade} from './market.js'
@@ -21,6 +22,15 @@ export function explorer(scene,boat,state,keys,beep,stepSound){
   const placeLabel=el('place'),deckButton=el('deck'),returnLabel=el('returnLabel')
   const status=el('hud').dataset
   const feet=V()
+  let floor=1.55,product=null
+  const shipPosition=()=>local(feet.x,feet.z)
+  function atHelm(){
+    const {x,z}=shipPosition()
+    return floor===1.55 && z>=13.85 || floor===4.8 && z< -6.24 && Math.abs(x)<2.5
+  }
+  function fishingDeck(){
+    return !deck||!state.spec.platform||(floor===1.55&&shipPosition().z>11.55)
+  }
   let wetTime=0,jolt=0
   const view={x:0,z:0,yaw:0,v:0,rudder:0,boat:state}
 
@@ -106,6 +116,9 @@ export function explorer(scene,boat,state,keys,beep,stepSound){
   }
 
   function embark(){
+    floor=state.spec.deckY
+    product=null
+    boat.userData.shop?.aim(null)
     wetTime=jolt=0
     nearTower=null
     active=deck=grounded=true
@@ -127,6 +140,10 @@ export function explorer(scene,boat,state,keys,beep,stepSound){
 
   function interaction(){
     if(!active)return 'Güverteye in'
+    if(deck && state.spec.platform){
+      if(product)return product+' al'
+      if(!atHelm())return ''
+    }
     if(deck)return 'Dümene dön'
     if(tower)return 'Fenerden in'
     if(grounded&&service(feet))return service(feet)
@@ -139,6 +156,12 @@ export function explorer(scene,boat,state,keys,beep,stepSound){
 
   function use(){
     if(!active){embark();return}
+    if(deck && product){
+      boat.userData.shop.take()
+      product=null
+      beep(610,970,.085)
+      return 'inline'
+    }
     if(deck){active=deck=false;wetTime=jolt=0;walker.hide();return}
     if(grounded&&!tower&&service(feet)){toast(trade(feet));return 'inline'}
     const door=grounded&&!deck&&!tower?nearbyDoor(feet):null
@@ -198,6 +221,7 @@ export function explorer(scene,boat,state,keys,beep,stepSound){
 
   function toggleCamera(){
     if(!active)return
+    if(forceFirstPerson){toast('İçeride birinci şahıs aktif');return}
     camMode=camMode?0:1
     if(camMode)pitch=clamp(pitch,-1.08,.88)
     toast(camMode?'Üçüncü şahıs':'Birinci şahıs')
@@ -210,15 +234,18 @@ export function explorer(scene,boat,state,keys,beep,stepSound){
 
   // Clamp/slide inside the boat stern when standing on deck so you glide along rails and winch.
   function constrainToDeck(x,z){
-    let p=local(x,z)
-    const deck=state.spec.platform
-    if(deck){
-      const lz=clamp(p.z,deck.front+.02,deck.end-.21)
-      const width=platformWidth(lz)-.02
-      const lx=clamp(p.x,-width,width)
-      if(lz===p.z&&lx===p.x)return {x,z,clamped:false}
-      return {...toWorld(lx,lz),clamped:true}
+    // Resolve each axis in the tilted ship's horizontal reference frame.
+    // Sampling from the last floor, not eye height, keeps jumps on this level.
+    if(state.spec.platform){
+      const from=shipPosition(),to=local(x,z)
+      const stepX=shipFloor(to.x,from.z,floor)
+      const lx=stepX===null?from.x:to.x
+      const stepZ=shipFloor(lx,to.z,stepX??floor)
+      floor=stepZ??stepX??floor
+      const lz=stepZ===null?from.z:to.z
+      return {...toWorld(lx,lz),clamped:stepX===null||stepZ===null}
     }
+    let p=local(x,z)
     let clamped=false
     // Keep clear of forward cabin bulkhead
     if(p.z<2.44){p.z=2.44;clamped=true}
@@ -248,6 +275,7 @@ export function explorer(scene,boat,state,keys,beep,stepSound){
 
   // Try climbing/vaulting onto a nearby pier, crate, shore ledge, or boat stern.
   function tryMantle(dirX,dirZ,t){
+    if(deck&&state.spec.platform)return false
     const len=Math.hypot(dirX,dirZ)
     const dx=len>.1?dirX/len:Math.sin(yaw)
     const dz=len>.1?dirZ/len:-Math.cos(yaw)
@@ -329,6 +357,7 @@ export function explorer(scene,boat,state,keys,beep,stepSound){
         feet.set(mantle.toX,mantle.toY,mantle.toZ)
         grounded=true
         deck=mantle.toDeck
+        if(deck)floor=state.spec.deckY
         surfaceKind=mantle.kind
         vertical=0
         springV-=1.15
@@ -368,7 +397,8 @@ export function explorer(scene,boat,state,keys,beep,stepSound){
         const wasDeck=deck
         if(crouch && !blocked(feet.x,feet.z,feet.y,1.67))crouch=false
         jumpBuffer=coyote=0
-        grounded=deck=wet=wading=false
+        grounded=wet=wading=false
+        deck=wasDeck&&!!state.spec.platform
         vertical=wasWet?7.75:(running?7.15:6.75)
         // Give crisp takeoff velocity (makes boat-to-pier hops effortless even from standing!)
         if(hasInput){
@@ -469,7 +499,12 @@ export function explorer(scene,boat,state,keys,beep,stepSound){
       nx=seaBounds.x+bdx*k;nz=seaBounds.z+bdz*k
     }
 
-    if(deck && grounded){
+    // The gap between the stern rails remains a jump-off point.
+    if(deck && state.spec.platform && !grounded){
+      const next=local(nx,nz)
+      if(next.z>16.65 && Math.abs(next.x)<1.64)deck=false
+    }
+    if(deck && (grounded||state.spec.platform)){
       // Smooth local-space clamping along stern rail, cabin, winch, and bollards
       const d=constrainToDeck(nx,nz)
       nx=d.x;nz=d.z
@@ -570,13 +605,14 @@ export function explorer(scene,boat,state,keys,beep,stepSound){
     // Vertical physics, grounding, wading & buoyant swimming
     const prevY=feet.y
     const p=local(feet.x,feet.z)
-    const aboveDeck=onStern(p)&&!occupied(p)&&feet.y>state.spec.deckY-.486
+    const ship=deck&&!!state.spec.platform
+    const aboveDeck=ship||onStern(p)&&!occupied(p)&&feet.y>state.spec.deckY-.486
     const info=surfaceInfo(feet.x,feet.z)
     const treeSup=aboveDeck?{y:-Infinity,kind:''}:
       grounded?solidSupport(feet.x,feet.z,prevY,.34,true):
       vertical<=0?solidSupport(feet.x,feet.z,prevY,.04,false):{y:-Infinity,kind:''}
     const onTree=!aboveDeck && treeSup.y>info.y
-    const baseGround=aboveDeck?state.spec.deckY:info.y
+    const baseGround=ship?floor:aboveDeck?state.spec.deckY:info.y
     const ground=onTree?treeSup.y:baseGround
     const waveY=height(feet.x,feet.z,t)
 
@@ -605,7 +641,8 @@ export function explorer(scene,boat,state,keys,beep,stepSound){
       feet.y+=vertical*dt
 
       if(vertical>0){
-        const ceilY=solidCeiling(feet.x,feet.z,prevY,feet.y,bodyHeight)
+        const ceilY=ship?(floor===1.55&&p.z<11.5?4.16:floor===4.8&&p.z< -1.3?7.16:Infinity)
+          :solidCeiling(feet.x,feet.z,prevY,feet.y,bodyHeight)
         if(ceilY<Infinity){
           feet.y=Math.min(feet.y,ceilY-bodyHeight)
           vertical=0
@@ -619,7 +656,8 @@ export function explorer(scene,boat,state,keys,beep,stepSound){
       if(hitGround){
         feet.y=ground
         grounded=true
-        deck=aboveDeck
+        deck=!!aboveDeck
+        if(deck&&!ship)floor=state.spec.deckY
         wading=!aboveDeck && !onTree && baseGround<=.04 && baseGround>=-.52
         surfaceKind=aboveDeck?'wood':onTree?treeSup.kind:wading?'wade':info.kind
         if(!wasGrounded && prevVert<-2.4){
@@ -629,7 +667,8 @@ export function explorer(scene,boat,state,keys,beep,stepSound){
         }
         vertical=0
       }else{
-        grounded=deck=wading=false
+        grounded=wading=false
+        if(!ship)deck=false
       }
     }
 
@@ -698,9 +737,16 @@ export function explorer(scene,boat,state,keys,beep,stepSound){
 
     // Compute live deck heave & wave elevation
     const rel=local(feet.x,feet.z)
-    const deckRise=deck?boat.localToWorld(V(rel.x,state.spec.deckY,rel.z)).y-state.spec.deckY:0
+    const onboard=deck&&!!state.spec.platform
+    const aboardPoint=deck?boat.localToWorld(V(rel.x,visualY,rel.z)):null
+    const deckRise=deck?aboardPoint.y-visualY:0
+    // Keep the reticle aligned to the shelf in tight spaces. Restore the
+    // selected follow camera as soon as the player is back in the open.
+    const inside=onboard&&sheltered({x:rel.x,y:floor+.1,z:rel.z})
+    forceFirstPerson=fishingActive||inside
+    if(inside)camBlend=0
     const waveY=height(feet.x,feet.z,t)
-    const effectiveThirdPerson=camMode && !fishingActive ? 1 : 0
+    const effectiveThirdPerson=camMode && !forceFirstPerson ? 1 : 0
     camBlend=damp(camBlend,effectiveThirdPerson,11,dt)
 
     const moveWeight=(grounded && !locked && !mantle)?clamp(speed/4.8,0,1.25):0
@@ -732,6 +778,10 @@ export function explorer(scene,boat,state,keys,beep,stepSound){
     const fpY=wet?(waveY+.58+bobY):(visualY+standEye+deckRise+springY+bobY)
     eyePos.set(feet.x+rightX*bobX,fpY,feet.z+rightZ*bobX)
 
+    if(onboard){
+      const side=yaw-state.yaw
+      boat.localToWorld(eyePos.set(rel.x+Math.cos(side)*bobX,fpY-deckRise,rel.z+Math.sin(side)*bobX))
+    }
     // Third-person camera boom with smooth terrain & solid collision avoidance
     if(camBlend>.005){
       const tpPitch=wet?clamp(pitch,-1.05,.22):clamp(pitch,-1.08,.88)
@@ -773,6 +823,11 @@ export function explorer(scene,boat,state,keys,beep,stepSound){
       camera.position.copy(eyePos)
       camera.rotation.set(pitch,-yaw,headRoll,'YXZ')
     }
+    if(inside){
+      // Keep a shelf target steady as the vessel rolls.
+      camera.rotation.set(pitch,state.yaw-yaw,headRoll,'YXZ')
+      camera.quaternion.premultiply(boat.quaternion)
+    }
     if(jolt>0){
       camera.rotateX(-.064*jolt)
       camera.rotateZ(.046*jolt)
@@ -787,7 +842,7 @@ export function explorer(scene,boat,state,keys,beep,stepSound){
     const sprinting=keys.has('ShiftLeft')||keys.has('ShiftRight')
     walker.update(dt,t,{
       visible:active && camBlend>.34,
-      x:feet.x,y:rigY,z:feet.z,
+      x:aboardPoint?.x??feet.x,y:rigY,z:aboardPoint?.z??feet.z,
       facingYaw,lookYaw:yaw,lookPitch:pitch,
       speed,maxSpeed:sprinting?8.15:4.75,
       stride:stridePhase,swimPhase,
@@ -812,7 +867,8 @@ export function explorer(scene,boat,state,keys,beep,stepSound){
     }
 
     // Update HUD labels & semantic state attributes
-    const place=deck?'Kıç güvertesi':tower?'Fener balkonu':wet?'Yüzme':wading?nearest+' · Sığ su':nearest
+    product=boat.userData.shop?.aim(onboard&&floor===1.55&&rel.z<9&&grounded?camera:null)
+    const place=onboard?deckArea(rel.x,rel.z,floor):deck?'Kıç güvertesi':tower?'Fener balkonu':wet?'Yüzme':wading?nearest+' · Sığ su':nearest
     const range=Math.round(aboard())
     const title=deck?place:place+' · Tekne '+range+' m'
     if(placeLabel.textContent!==title)placeLabel.textContent=title
@@ -830,7 +886,8 @@ export function explorer(scene,boat,state,keys,beep,stepSound){
 
   return {
     get active(){return active},
-    get canFish(){return active&&grounded&&!wet&&!tower&&!mantle},
+    get canFish(){return active&&grounded&&!wet&&!tower&&!mantle&&fishingDeck()},
+    get fishingDeck(){return fishingDeck()},
     get wet(){return wet},
     get pos(){return feet},
     get wetTime(){return wetTime},

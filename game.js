@@ -1,3 +1,4 @@
+import {inventory,initInventory} from './groceries.js'
 import {postProcessing} from './postfx.js'
 import {climate} from './weather.js'
 import {weather as wx} from './swell.js'
@@ -66,6 +67,7 @@ function mountVessel(){
   if(!models.has(spec.id))models.set(spec.id,buildBoat(spec.id))
   model=models.get(spec.id)
   boat.add(model.boat)
+  boat.userData.shop=model.shop
   sternLamp.position.set(0,spec.lamp[0],spec.lamp[1])
   sternLamp.distance=spec.lamp[2]
 }
@@ -128,6 +130,7 @@ function refreshMode(){
   fishing.toggle(false)
   el('hud').classList.toggle('onDeck',walking)
   el('fishing').hidden=!walking
+  inventory(false)
   el('bag').hidden=true
   el('bagButton').setAttribute('aria-expanded','false')
   el('deck').hidden=false
@@ -149,6 +152,7 @@ function switchDeck(){
   Object.assign(state,{v:0,turn:0,rudder:0})
   if(player.use()==='inline'){
     el('returnLabel').textContent=player.interaction()
+    el('deck').hidden=!player.interaction()
     return
   }
   refreshMode()
@@ -179,7 +183,9 @@ el('recall').onclick=()=>{
   overlay()
 }
 el('deck').onclick=switchDeck
+initInventory()
 el('bagButton').onclick=()=>{
+  inventory(false)
   el('bag').hidden=!el('bag').hidden
   el('bagButton').setAttribute('aria-expanded',String(!el('bag').hidden))
 }
@@ -460,6 +466,7 @@ function pose(dt){
   camera.lookAt(gaze)
   if(player.active){
     player.update(dt,t,camera,false,fishing.active)
+    if(fishing.active&&!player.fishingDeck)fishing.toggle(false)
     fishing.update(dt,t,state,camera)
     const hideRod=!player.canFish,hideJump=hudElement.dataset.location==='tower'
     if(rodButton.hidden!==hideRod)rodButton.hidden=hideRod
@@ -684,6 +691,7 @@ window.addEventListener('keydown',e=>{
   if(key==='Escape')overlay(paused?null:'pause')
   else if(key==='KeyM')overlay(mapOpen?null:'map')
   else if(paused)return
+  else if(key==='KeyI'&&player.active)inventory()
   else if(key==='KeyE')switchDeck()
   else if(key==='KeyF')equip()
   else if(key==='KeyX'&&player.active)player.toggleCrouch()
@@ -763,6 +771,10 @@ canvas.onpointermove=e=>{
 }
 canvas.onlostpointercapture=()=>drag=null
 canvas.onwheel=e=>{
+  if(!el('inventory').hidden){
+    el('inventory').scrollTop+=e.deltaY
+    return
+  }
   if(player.active)player.zoomCamera(e.deltaY)
   else zoom=clamp(zoom*Math.exp(e.deltaY*.001),.71,1.8)
 }

@@ -17,7 +17,7 @@ export const vessels={
     spawn:{x:-50,z:-12,yaw:Math.PI},
     stations:[-13.5,-9,-4.5,0,4.5,9,13.5],landRadius:4.6,pierRadius:4.6,
     probe:12.5,lateral:3.8,response:.57,pitchLimit:.12,heelLimit:.15,
-    bridge:[9,6.49],follow:56,overhead:84,boomY:5,targetY:5.1,
+    bridge:[7.35,6.53],follow:56,overhead:84,boomY:5,targetY:5.1,
     deckY:1.55,embarkZ:15.28,boardingRange:3.5,
     platform:{front:9.55,end:16.84,halfWidth:3.73,stairsEnd:13.85,aisle:2.43},
     lamp:[4.09,11.25,11,16],wash:[7.95,5.55,14.03],washStart:11.2,

@@ -1,3 +1,4 @@
+import {sheltered} from './shipDeck.js'
 import * as T from 'three'
 import {weather as wx,height} from './swell.js'
 import {houses} from './waterfront.js'
@@ -56,9 +57,11 @@ export function climate(scene,boat,toast,hdrOutput,spec){
  const drops=new T.BufferGeometry()
  drops.setAttribute('position',new T.BufferAttribute(coords,3))
  const rain=new T.LineSegments(drops,new T.ShaderMaterial({
-   transparent:true,depthWrite:false,uniforms:{hdrOutput,clock:{value:0},strength:{value:0},gust:{value:0}},
+   transparent:true,depthWrite:false,uniforms:{hdrOutput,canopy:{value:false},toDeck:{value:new T.Matrix4()},clock:{value:0},strength:{value:0},gust:{value:0}},
    vertexShader:`
    uniform float clock,strength,gust;
+   uniform bool canopy;
+   uniform mat4 toDeck;
    varying float opacity;
    void main(){
      vec3 box=vec3(35.,23.,35.);
@@ -68,6 +71,11 @@ export function climate(scene,boat,toast,hdrOutput,spec){
      p+=vec3(1.2*strength,-2.,.86*strength)*endPt*(.14+.19*position.x);
      float d=length(p);
      opacity=strength*(.1+.28*endPt)*smoothstep(1.,4.,d)*(1.-smoothstep(9.,17.,d));
+     if(canopy){
+       vec3 localPos=(toDeck*vec4(cameraPosition+p,1.)).xyz;
+       if(localPos.y<7.49 && localPos.y>4.76 && localPos.x> -3.34 &&
+          localPos.x< -.32 && localPos.z> -1.65 && localPos.z<8.56)opacity=0.;
+     }
      gl_Position=projectionMatrix*viewMatrix*vec4(cameraPosition+p,1.);
    }`,
    fragmentShader:`varying float opacity;uniform float hdrOutput;
@@ -218,8 +226,10 @@ export function climate(scene,boat,toast,hdrOutput,spec){
    bolt.visible=wx.flash>.09
    bolt.material.opacity=wx.flash
    const p=camera.position,uniforms=rain.material.uniforms
-   const indoors=houses.some(([,x,y,z])=>Math.abs(x-p.x)<4.2&&Math.abs(z-p.z)<3.28&&p.y<y+4)
+   const indoors=(spec.platform&&sheltered(boat.worldToLocal(p.clone())))||houses.some(([,x,y,z])=>Math.abs(x-p.x)<4.2&&Math.abs(z-p.z)<3.28&&p.y<y+4)
    rain.visible=wx.rain>.01&&!indoors
+   uniforms.canopy.value=!!spec.platform
+   if(rain.visible&&spec.platform)uniforms.toDeck.value.copy(boat.matrixWorld).invert()
    uniforms.clock.value=t
    uniforms.gust.value+=dt*(4.1+7.7*wx.gale+Math.sin(t*1.7))
    uniforms.strength.value=wx.rain
