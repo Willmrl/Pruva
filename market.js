@@ -1,7 +1,8 @@
 export const radar={x:-102.57,z:-109.52}
 export const shops=[[-64,-103.8,'🥖'],[-51.5,-114.3,'🎣'],[-63,-60.44,'🐟']]
 const key='pruva.market.v1'
-let account={coins:50,radar:false,sold:0}
+let account={coins:50,radar:false,sold:0},sellFishHandler=null
+export function setSellFishHandler(fn){sellFishHandler=fn}
 try{
  const data=JSON.parse(localStorage.getItem(key))
  if(Number.isSafeInteger(data?.coins)&&Number.isSafeInteger(data.sold))account=data
@@ -25,6 +26,7 @@ export function trade(p){
    const n=unsold()
    if(!n)return 'Balıkçı · Her av 10 para'
    account.coins+=n*10;account.sold+=n
+   sellFishHandler?.(n)
    msg='Av satıldı · +'+n*10+' para'
  }
  try{localStorage.setItem(key,JSON.stringify(account))}catch{msg+=' · Bu oturum için'}

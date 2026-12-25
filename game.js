@@ -1,4 +1,4 @@
-import {inventory,initInventory} from './groceries.js'
+import {inventory,initInventory,collectedCounts,setPickupHandler,setInventoryHandler} from './groceries.js'
 import {postProcessing} from './postfx.js'
 import {climate} from './weather.js'
 import {weather as wx} from './swell.js'
@@ -17,6 +17,9 @@ import {createMenu} from './menu.js'
 import {createAmbience} from './ambience.js'
 import {createCinematic} from './cinematic.js'
 import {islandAt,canopyDensity,surfaceAt} from './terrain.js'
+import {setSellFishHandler} from './market.js'
+import {createHotbar} from './hotbar.js'
+import {createHandView} from './handItem.js'
 
 const nextFrame=()=>new Promise(resolve=>requestAnimationFrame(resolve))
 async function boot(){
@@ -129,9 +132,59 @@ const player=explorer(scene,boat,state,keys,beep,stepSound,{
   isNearMiller:(pos,r)=>cinematic.isNearMiller(pos,r),
   onTalkMiller:pose=>cinematic.startMiller(pose)
 })
-const fishing=setupFishing(scene,player,keys,beep)
+const hand=createHandView()
+let hotbar=null
+const fishing=setupFishing(scene,player,keys,beep,{
+  onCatch(kind){hotbar?.addItem('fish:'+kind,1)},
+  onToggle(enabled){
+    if(!enabled&&hotbar?.getActiveItem()?.id==='rod')hotbar.select(-1,{toggle:false,silent:true})
+  }
+})
 const maxHp=100
 let hp=maxHp,dryTime=0
+hotbar=createHotbar({
+  initialGroceries:collectedCounts(),
+  onEquipChange(item){
+    if(item?.id==='rod'){
+      hand.setItem(null)
+      if(player.canFish)fishing.toggle(true)
+      else{
+        fishing.toggle(false)
+        if(player.active&&!paused)toast('Burada olta kullanılamaz')
+      }
+      return
+    }
+    if(fishing.active)fishing.toggle(false)
+    hand.setItem(item?.id||null)
+  },
+  onConsume(meta){
+    hand.triggerUse()
+    stepSound(meta.verb==='içtin'?'drink':'eat',.9)
+    const before=hp
+    hp=Math.min(maxHp,hp+meta.heal)
+    updateHealth(hp,maxHp,shark.active)
+    const gained=Math.round(hp-before)
+    toast(gained>0?`${meta.name} ${meta.verb} · +${gained} Can`:`${meta.name} ${meta.verb}`)
+  },
+  onDrop(meta){
+    stepSound('drop',.8)
+    toast(meta.name+' bırakıldı')
+  }
+})
+setPickupHandler(code=>hotbar.addItem('grocery:'+code,1))
+setInventoryHandler(open=>{
+  const isOpen=hotbar.toggleBackpack(open)
+  if(isOpen&&document.pointerLockElement===canvas){
+    captured=false
+    document.exitPointerLock()
+  }
+  return isOpen
+})
+setSellFishHandler(()=>hotbar.clearFish())
+el('hotbarHint')?.addEventListener('click',e=>{
+  e.stopPropagation()
+  if(!paused&&player.active&&hotbar.getActiveItem()?.category==='grocery')hotbar.consumeSelected()
+})
 const shark=createShark(scene,player,state,{
   alert(){
     stepSound('sharkAlert')
@@ -211,6 +264,8 @@ function refreshMode(){
   el('returnLabel').textContent=player.interaction()
   el('cam').hidden=false
   if(!walking){
+    hand.setItem(null)
+    if(hotbar.getSelected()>=0)hotbar.select(-1,{toggle:false,silent:true})
     document.exitPointerLock?.()
     delete el('hud').dataset.posture
     delete el('hud').dataset.camera
@@ -232,8 +287,14 @@ function switchDeck(){
   refreshMode()
 }
 function equip(){
-  if(paused || !player.canFish)return
-  fishing.toggle(!fishing.active)
+  if(paused)return
+  if(fishing.active){
+    fishing.toggle(false)
+    canvas.focus()
+    return
+  }
+  if(!player.canFish)return
+  hotbar.selectById('rod',{equipOnly:true})
   canvas.focus()
 }
 function jump(){
@@ -524,6 +585,7 @@ function pose(dt){
     player.update(dt,t,camera,false,fishing.active)
     if(fishing.active&&!player.fishingDeck)fishing.toggle(false)
     fishing.update(dt,t,state,camera)
+    hand.update(dt,t,camera,player.stride,player.active&&!fishing.active&&!paused&&player.cameraMode===0&&!player.wet)
     const hideRod=!player.canFish,hideJump=hudElement.dataset.location==='tower'
     if(rodButton.hidden!==hideRod)rodButton.hidden=hideRod
     if(jumpBtn.hidden!==hideJump)jumpBtn.hidden=hideJump
@@ -707,6 +769,16 @@ function stepSound(kind,intensity=1){
   }else if(kind==='land'){
     tone(118,42,.095,.22,'triangle')
     burst(780,1.0,.055,.12)
+  }else if(kind==='slot'){
+    tone(420,580,.035,.07,'triangle')
+  }else if(kind==='eat'){
+    burst(1320,1.4,.06,.16)
+    burst(960,1.1,.07,.14,.09)
+  }else if(kind==='drink'){
+    tone(320,520,.09,.09,'sine')
+    tone(370,610,.09,.08,'sine',.1)
+  }else if(kind==='drop'){
+    tone(185,84,.085,.13,'triangle')
   }
 }
 function bump(){
@@ -801,6 +873,16 @@ window.addEventListener('keydown',e=>{
     if(!e.repeat)fishing.input(true,state)
     return
   }
+  if(player.active&&!paused&&(e.code==='Digit1'||e.code==='Digit2'||e.code==='Digit3'||e.code==='Digit4')){
+    e.preventDefault()
+    if(!e.repeat&&hotbar.handleNumberKey(Number(e.code[5])-1))stepSound('slot',.6)
+    return
+  }
+  if(player.active&&!paused&&e.code==='Tab'){
+    e.preventDefault()
+    if(!e.repeat)inventory()
+    return
+  }
   if(drive.includes(key)){
     e.preventDefault()
     if(!paused)keys.add(key)
@@ -810,10 +892,12 @@ window.addEventListener('keydown',e=>{
   else if(key==='KeyM')overlay(mapOpen?null:'map')
   else if(paused)return
   else if(key==='KeyI'&&player.active)inventory()
+  else if(key==='KeyQ'&&player.active&&!fishing.active&&hotbar.getActiveItem())hotbar.dropSelected()
   else if(key==='KeyE')switchDeck()
   else if(key==='KeyF')equip()
   else if(key==='KeyX'&&player.active)player.toggleCrouch()
   else if(key==='KeyR'&&fishing.active)fishing.cancel()
+  else if(key==='KeyR'&&player.active&&hotbar.getActiveItem()?.category==='grocery')hotbar.consumeSelected()
   else if(key==='KeyC')changeCamera()
   else if(key==='KeyB')skySystem.cycleMode()
   else if(key==='KeyT')changeLight()
@@ -853,6 +937,10 @@ canvas.onpointerdown=e=>{
   if(player.active && e.pointerType==='mouse'){
     if(fishing.active){
       fishing.input(true,state)
+      return
+    }
+    if(document.pointerLockElement===canvas&&hotbar.getActiveItem()?.category==='grocery'){
+      hotbar.consumeSelected()
       return
     }
     if(canvas.requestPointerLock && document.pointerLockElement!==canvas){
@@ -897,8 +985,12 @@ canvas.onwheel=e=>{
     el('inventory').scrollTop+=e.deltaY
     return
   }
-  if(player.active)player.zoomCamera(e.deltaY)
-  else zoom=clamp(zoom*Math.exp(e.deltaY*.001),.71,1.8)
+  if(player.active){
+    if(player.cameraMode===0){
+      hotbar.cycle(e.deltaY>0?1:-1)
+      stepSound('slot',.45)
+    }else player.zoomCamera(e.deltaY)
+  }else zoom=clamp(zoom*Math.exp(e.deltaY*.001),.71,1.8)
 }
 canvas.ondblclick=()=>{if(paused)return;zoom=1;orbit=tilt=0}
 player.embark()
@@ -930,6 +1022,7 @@ function renderFrame(dt){
   if(!postfx.active)renderer.render(scene,camera)
   else postfx.render(camera,sunDir,dusk,wx)
   if(!paused)fishing.draw(renderer,dusk)
+  if(!paused)hand.draw(renderer,dusk)
   if(!paused)hud(player.active?player.view:state)
 }
 function advance(dt){
@@ -981,6 +1074,12 @@ for(let i=0;i<2;i++){
 }
 window.__PRUVA_DEBUG__=Object.freeze({
   menu:menu.getState,cinematic:cinematic.getPhase,ambience:ambience.getState,
+  hotbar:hotbar.getState,
+  hotbarApi:Object.freeze({
+    select:hotbar.select,addItem:hotbar.addItem,consumeSelected:hotbar.consumeSelected,
+    dropSelected:hotbar.dropSelected,toggleBackpack:hotbar.toggleBackpack,
+    handleNumberKey:hotbar.handleNumberKey
+  }),
   getCamera:()=>({...camera.position,fov:camera.fov}),
   wakeTrail:foam.trail.getDebugInfo,getVillagers:()=>({miller:environment.villagers.millerInfo()}),
   getState:()=>({...state,spec:spec.id,hp}),

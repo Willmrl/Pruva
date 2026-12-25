@@ -5,6 +5,7 @@ import {el,toast} from './hud.js'
 
 const key='pruva.groceries.v1'
 const collected=new Set()
+let pickupHandler=null,inventoryHandler=null
 try{
   const ids=JSON.parse(localStorage.getItem(key))
   if(Array.isArray(ids))for(const id of ids){
@@ -12,12 +13,20 @@ try{
   }
 }catch{}
 
-function updateInventory(){
+export function collectedCounts(){
   const counts=new Map()
   for(const id of collected){
     const code=ship.stock[id][0]
     counts.set(code,(counts.get(code)||0)+1)
   }
+  return counts
+}
+export function setPickupHandler(fn){pickupHandler=fn}
+export function setInventoryHandler(fn){inventoryHandler=fn}
+
+function updateInventory(){
+  if(inventoryHandler)return
+  const counts=collectedCounts()
   const list=el('groceries')
   el('itemCount').textContent=collected.size
   list.replaceChildren()
@@ -33,6 +42,7 @@ function updateInventory(){
 }
 
 export function inventory(open){
+  if(inventoryHandler)return inventoryHandler(open)
   const panel=el('inventory')
   if(open===undefined)open=panel.hidden
   panel.hidden=!open
@@ -44,6 +54,7 @@ export function inventory(open){
   }
 }
 export function initInventory(){
+  if(inventoryHandler)return
   el('pack').onclick=()=>inventory()
   updateInventory()
 }
@@ -174,13 +185,16 @@ export function stockMarket(boat,geometry,material){
     aim(null)
     // Swap the final instance into the vacant slot. Saved IDs stay stable.
     const ids=mesh.userData.ids
-    collected.add(ids[i])
+    const takenId=ids[i]
+    const code=ship.stock[takenId][0]
+    collected.add(takenId)
     mesh.getMatrixAt(--mesh.count,transform)
     mesh.setMatrixAt(i,transform)
     ids[i]=ids[mesh.count]
     ids.pop()
     mesh.instanceMatrix.needsUpdate=true
-    let message=mesh.name+'  +1  ·  I  Envanter'
+    pickupHandler?.(code,mesh.name)
+    let message=mesh.name+'  +1  ·  1–4 / I Envanter'
     try{localStorage.setItem(key,JSON.stringify([...collected]))}
     catch{message+=' · Yalnız bu oturum'}
     updateInventory()

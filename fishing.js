@@ -51,7 +51,8 @@ function recordBook(fish){
   }
 }
 
-export function setupFishing(scene,player,keys,beep){
+export function setupFishing(scene,player,keys,beep,hooks={}){
+  const {onCatch,onToggle}=hooks
   const rod=rodView()
   const gear=new T.Group()
   scene.add(gear)
@@ -118,6 +119,7 @@ export function setupFishing(scene,player,keys,beep){
     if(cancel.hidden!==hidden)cancel.hidden=hidden
   }
   function toggle(enabled){
+    const changed=active!==enabled
     active=enabled
     gear.visible=enabled
     if(hud.classList.contains('casting')!==enabled)hud.classList.toggle('casting',enabled)
@@ -127,6 +129,7 @@ export function setupFishing(scene,player,keys,beep){
     angle=.31
     bend=0
     change('ready')
+    if(changed)onToggle?.(enabled)
   }
   toggle(false)
   function chooseSpot(state,distance){
@@ -204,6 +207,7 @@ export function setupFishing(scene,player,keys,beep){
     else if(remaining<=0){
       launch.copy(end)
       title=remember(kind,weight)
+      onCatch?.(kind,weight)
       change('won')
       beep(523,659,.15)
       beep(784,1046,.34,.15)
