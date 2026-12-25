@@ -57,7 +57,8 @@ function villager(scene,model,site,dx,dy,dz,yaw,radius,phase){
   eyes.position.y=eye-neck
   scene.add(root)
 
-  return (time,camera,range)=>{
+  let talking=false,target=null,weight=0,lastTime
+  function update(time,camera,range){
     const dx=camera.position.x-x,dz=camera.position.z-z
     const dist=dx*dx+dz*dz
     root.visible=dist<range*range
@@ -70,17 +71,55 @@ function villager(scene,model,site,dx,dy,dz,yaw,radius,phase){
     head.rotation.y=.09*Math.sin(.87*t)+attention*.52*Math.sin(angle)
     head.rotation.x=.023*Math.sin(t*1.31)+attention*T.MathUtils.clamp(tilt,-.2,.21)
     eyes.scale.y=T.MathUtils.smoothstep(Math.abs((t%4.37)-2.1),.012,.104)*.98+.02
+
+    // The world passes absolute seconds only. Limit the catch-up after culling.
+    const dt=T.MathUtils.clamp(time-(lastTime??time),0,.1)
+    lastTime=time
+    if(!talking&&!weight)return
+    weight=T.MathUtils.damp(weight,Number(talking),10,dt)
+    if(!talking&&weight<.0001){
+      weight=0
+      target=null
+      root.rotation.y=yaw
+      body.rotation.set(0,0,0)
+      return
+    }
+
+    const focus=target??camera.position
+    const tx=focus.x-x,tz=focus.z-z
+    const turn=Math.atan2(tx,tz)-root.rotation.y
+    const delta=Math.atan2(Math.sin(turn),Math.cos(turn))
+    const bodyTurn=talking?delta:yaw-root.rotation.y
+    root.rotation.y+=bodyTurn*(1-Math.exp(-8*dt))
+    const gaze=Math.atan2(y+eye-(focus.eyeY??focus.y??y+eye),Math.hypot(tx,tz))
+    const nod=.038*Math.sin(7.3*t)+.017*Math.sin(11.1*t)
+    head.rotation.y=T.MathUtils.lerp(head.rotation.y,T.MathUtils.clamp(delta,-.55,.55)+.04*Math.sin(t*2.8),weight)
+    head.rotation.x=T.MathUtils.lerp(head.rotation.x,T.MathUtils.clamp(gaze,-.3,.32)+nod,weight)
+    // The hands are part of the torso mesh. Pivot the gesture at the waist.
+    body.rotation.set(weight*(.022+.012*Math.sin(t*3.7)),weight*.043*Math.sin(t*2.6),weight*.012*Math.sin(t*2))
   }
+  update.info=()=>({x,y,z,eyeY:y+eye,yaw:root.rotation.y,radius,name})
+  update.setTalking=(active,lookTarget)=>{
+    talking=active
+    if(active)target=lookTarget
+  }
+  return update
 }
 
+// Returns the usual callable update(time, camera, range), plus:
+//   update.millerInfo() -> world-space feet, eyeY, live yaw, radius and name
+//   update.setMillerTalking(active, lookTarget?) -> face a world point or player pose
 export function villagers(scene){
   // Keep the miller's feet on the flagstones and clear of the rotating sails.
   const miller=villager(scene,models[0],'Yel Degirmeni',.43,-.006,4.42,.4,.29,0)
   // Beside the bakery counter, clear of the central rug and doorway.
   const baker=villager(scene,models[1],'Ada Firini',-2.02,.069,.47,.62,.35,1.7)
-  return (time,camera,range)=>{
+  function update(time,camera,range){
     miller(time,camera,range)
     baker(time,camera,range)
   }
+  update.millerInfo=miller.info
+  update.setMillerTalking=miller.setTalking
+  return update
 }
 

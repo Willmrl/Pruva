@@ -3,6 +3,7 @@ import {V} from './mesh.js'
 import {coastSize,shoreline,splashSites} from './world.js'
 
 import {height,waveCode,weather as wx} from './swell.js'
+import {createWakeTrail} from './wakeTrail.js'
 export {height}
 // Tileable wind ripples. Generate once and mip-filter as the surface recedes.
 function rippleMap(){
@@ -49,6 +50,8 @@ export function seaScene(scene,renderer,linearOutput,hdrBoost,sunDirection){
   }
   const windMap={value:rippleMap()}
   const weather={value:new T.Vector4()},cloudiness={value:0},time={value:0},air={value:new T.Vector3()}
+  // prepare() runs after particle updates, so share live lighting uniforms.
+  scene.userData.wakeLighting={dusk:sunset,cloudiness,linearOutput}
   const sky=new T.Mesh(new T.SphereGeometry(1400,32,24),new T.ShaderMaterial({
     side:T.BackSide,depthWrite:false,uniforms:{dusk:sunset,weather,cloudiness,windMap,time,air,
       sunDir,linearOutput,hdrBoost,extremeSky,mirroring},
@@ -150,12 +153,10 @@ export function seaScene(scene,renderer,linearOutput,hdrBoost,sunDirection){
     uniforms:{weather,cloudiness,windMap,air,sunDir,linearOutput,hdrBoost,extremeOcean,drive:{value:0},dusk:sunset,time,mirrorMap,mirrorMix,mirrorProjection:{value:mirrorProjection},
       coast:{value:coast.texture},coastCenter:{value:coast.center},size:{value:coastSize},boat:{value:new T.Vector4()},wakeScale:{value:new T.Vector2()}},
     vertexShader:`
-      uniform float time,size,drive;
-      uniform vec2 wakeScale;
+      uniform float time,size;
       uniform vec4 weather;
       uniform vec2 coastCenter;
       uniform sampler2D coast;
-      uniform vec4 boat;
       varying vec3 world;
       varying vec2 gradient;
       varying float compression;
@@ -182,10 +183,6 @@ export function seaScene(scene,renderer,linearOutput,hdrBoost,sunDirection){
           vec2 g=vec2(texture2D(coast,st+vec2(.5/size,0.)).r,texture2D(coast,st+vec2(0.,.5/size)).r)-bed.rr;
           gradient-=g*10.*cos(phase)*surf;
         }
-        vec2 q=p-boat.xy;
-        float aft=dot(q,vec2(-boat.w,boat.z))*sign(drive)*wakeScale.y;
-        float wing=abs(dot(q,boat.zw))*wakeScale.x-2.1-.255*aft;
-        world.y+=abs(drive)*.255*exp(-abs(wing)*.79)*smoothstep(-4.,3.,aft)*(1.-smoothstep(9.,44.,aft));
         gl_Position=projectionMatrix*viewMatrix*vec4(world,1.);
       }`,
     fragmentShader:`
@@ -221,17 +218,12 @@ export function seaScene(scene,renderer,linearOutput,hdrBoost,sunDirection){
         vec2 ripples=a.xy*.21+b.yx*.154+c.xy*.112+capillary*.145;
         float fleck=a.z*.42+b.z*.64+c.z*.61;
         vec2 local=vec2(0.);
-        float speed=abs(drive),ridge=0.,trail=0.;
+        float speed=abs(drive);
         vec2 slope=-gradient+ripples*(1.+.44*weather.x-.65*weather.z);
         if(nearWater>.001){
           vec2 q=p-boat.xy;
           local=vec2(dot(q,boat.zw),dot(q,vec2(-boat.w,boat.z)))*wakeScale;
-          float aft=local.y*sign(drive);
-          float tail=smoothstep(-4.,3.,aft)*(1.-smoothstep(10.,58.,aft))*speed;
-          float side=abs(local.x)-2.1-.255*aft;
-          ridge=exp(-abs(side)*.85)*tail;
-          trail=(1.-smoothstep(.3,2.6+max(0.,aft)*.115,abs(local.x)))*tail;
-          slope+=ripples*(trail+breaker*.55)+boat.zw*sign(local.x)*ridge*.21*cos(3.*side+fleck);
+          slope+=ripples*breaker*.55;
         }
         if(weather.x>.01&&dist<35.){
           vec2 v=p*1.76;
@@ -333,7 +325,6 @@ export function seaScene(scene,renderer,linearOutput,hdrBoost,sunDirection){
           float edge=length(local/vec2(2.32,5.73));
           color*=.56+.44*smoothstep(.83,1.6,edge);
           foam+=max(0.,1.-abs(edge-1.)*5.)*(.18+speed)*foamPattern;
-          foam+=smoothstep(.18,.85,foamPattern)*(ridge*1.55+trail*.83);
           waveGlitter*=1.-clamp(foam,0.,1.)*nearWater;
           color=mix(color,mix(vec3(.94,1.,.99),vec3(.94,.73,.57),dusk),clamp(foam,0.,1.)*nearWater);
         }
@@ -447,6 +438,8 @@ export function seaScene(scene,renderer,linearOutput,hdrBoost,sunDirection){
 }
 
 export function wake(scene){
+  const trail=createWakeTrail(scene,{height})
+  Object.assign(trail.mesh.material.uniforms,scene.userData.wakeLighting)
   const canvas=document.createElement('canvas')
   canvas.width=canvas.height=64
   const ctx=canvas.getContext('2d')
@@ -469,6 +462,8 @@ export function wake(scene){
   scene.add(mesh)
   let cursor=0,budget=0,active=0,cap=count,frameIndex=0
   function setEffects(level){
+    if(typeof level==='number')level=['low','medium','high','extreme'][level]
+    trail.setEffects(level)
     cap={low:700,medium:1400,high:2400,extreme:3400}[level]
     active=Math.min(active,cap)
     mesh.count=active
@@ -477,9 +472,11 @@ export function wake(scene){
     return particles[active<cap?active++:cursor++%cap]
   }
   function reset(){
+    trail.reset()
     cursor=budget=active=mesh.count=0
   }
   function update(dt,t,state,eye){
+    trail.update(dt,t,state,state.spec)
     for(const site of splashSites){
       if(t<site.next||Math.abs(site.x-eye.x)>52||Math.abs(site.z-eye.z)>52)continue
       const level=height(site.x,site.z,t)
@@ -555,5 +552,5 @@ export function wake(scene){
       mesh.instanceMatrix.needsUpdate=true
     }
   }
-  return {mesh,update,reset,setEffects}
+  return {mesh,update,reset,setEffects,trail}
 }

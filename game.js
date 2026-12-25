@@ -13,7 +13,41 @@ import {createWorld,land,obstacles,seaBounds} from './world.js'
 import {seaScene,wake,height} from './ocean.js'
 import {hud,chart,el,toast,updateHealth,flashDamage} from './hud.js'
 import {createShark} from './shark.js'
+import {createMenu} from './menu.js'
+import {createAmbience} from './ambience.js'
+import {createCinematic} from './cinematic.js'
+import {islandAt,canopyDensity,surfaceAt} from './terrain.js'
 
+const nextFrame=()=>new Promise(resolve=>requestAnimationFrame(resolve))
+async function boot(){
+const menu=createMenu({
+  onStateChange:syncControls,
+  onPlay(){
+    ensureAudio()
+    player.setFirstPerson()
+    cinematic.startIntro()
+  },
+  onBackToMenu(){
+    returnToPort()
+    respawn()
+    player.setFirstPerson()
+  },
+  onOpenSettings(fromMenu){
+    if(fromMenu)el('startMenu').inert=true
+  },
+  onCloseSettings(fromMenu){
+    if(fromMenu)el('startMenu').inert=false
+    if(fromMenu&&!saveSpeed())limit.value=state.maxKnots
+  }
+})
+async function stage(pct,label){
+  menu.setProgress(pct,label)
+  await nextFrame()
+  await nextFrame()
+}
+el('startMenu').inert=true
+el('hud').inert=true
+await stage(12,'Dünya hazırlanıyor...')
 const renderer=new T.WebGLRenderer({canvas:el('sea'),antialias:true,powerPreference:'high-performance'})
 renderer.shadowMap.autoUpdate=false
 const scene=new T.Scene()
@@ -48,18 +82,18 @@ function lighting(dt){
   sun.color.set(0xffecd2).lerp(warmLight,dusk)
   sun.position.copy(sun.target.position).add(sunOffset.set(-70+dusk*88,112-dusk*74,43-132*dusk))
 }
-const postfx=postProcessing(renderer,scene)
 const sunDir=V()
 const environment=createWorld(scene)
+await stage(38,'Modeller ve kıyılar kuruluyor...')
 const vesselKey='pruva.vessel.v1',selector=el('vessel')
 let spec=vessels.fishing
 try{if(localStorage.getItem(vesselKey)==='market')spec=vessels.market}catch{}
 selector.value=spec.id
+menu.syncVesselPills(spec.id)
 // Keep one transform for deck tracking and weather. Cache at most two models.
 const boat=new T.Group(),models=new Map()
 let model
 scene.add(boat)
-const skySystem=climate(scene,boat,toast,postfx.linearOutput,spec)
 const sternLamp = new T.PointLight(0xffb156,0,6,1.3)
 boat.add(sternLamp)
 function mountVessel(){
@@ -72,8 +106,6 @@ function mountVessel(){
   sternLamp.distance=spec.lamp[2]
 }
 mountVessel()
-const sea=seaScene(scene,renderer,postfx.linearOutput,postfx.hdrBoost,sunDir)
-const foam=wake(scene)
 const stopped={v:0,rudder:0,turn:0}
 const limit=el('limit')
 const state={...spec.spawn,...stopped,spec,maxKnots:32}
@@ -90,10 +122,13 @@ function saveSpeed(){
 }
 const keys=new Set()
 const damp=T.MathUtils.damp,clamp=T.MathUtils.clamp
-let mode=1,orbit=0,tilt=0,zoom=1,t=0,paused=false,mapOpen=false,drag=null
+let mode=1,orbit=0,tilt=0,zoom=1,t=0,paused=true,mapOpen=false,drag=null
 let elapsed=0,lastImpact=-2
 const canvas=el('sea'),rodButton=el('rod'),hudElement=el('hud')
-const player=explorer(scene,boat,state,keys,beep,stepSound)
+const player=explorer(scene,boat,state,keys,beep,stepSound,{
+  isNearMiller:(pos,r)=>cinematic.isNearMiller(pos,r),
+  onTalkMiller:pose=>cinematic.startMiller(pose)
+})
 const fishing=setupFishing(scene,player,keys,beep)
 const maxHp=100
 let hp=maxHp,dryTime=0
@@ -115,6 +150,45 @@ const shark=createShark(scene,player,state,{
     }
   }
 })
+await stage(65,'Deniz ve köpük izleri kuruluyor...')
+const postfx=postProcessing(renderer,scene)
+const skySystem=climate(scene,boat,toast,postfx.linearOutput,spec)
+const sea=seaScene(scene,renderer,postfx.linearOutput,postfx.hdrBoost,sunDir)
+const foam=wake(scene)
+const ambience=createAmbience()
+for(const [name,value] of Object.entries(ambience.getVolumes())){
+  const slider=el(name+'Vol')
+  slider.value=Math.round(value*100)
+  slider.dispatchEvent(new Event('input'))
+  slider.addEventListener('input',()=>ambience.setVolumes({[name]:slider.valueAsNumber/100}))
+}
+const cinematic=createCinematic({
+  camera,villagers:environment.villagers,bindKeys:false,
+  getPlayerPose:player.getPlayerPose,getGroundY:surfaceAt,
+  getVesselPose:()=>({...state,y:boat.position.y,length:spec.length,beam:spec.beam}),
+  onCue:(name,arg)=>ambience.playCue(name,arg),
+  onStart:syncControls,
+  onFinish({mode,setFirstPerson}){
+    if(mode==='intro'){
+      if(setFirstPerson)player.setFirstPerson()
+      menu.setState('playing')
+    }else syncControls()
+  }
+})
+function syncControls(){
+  paused=menu.getState()!=='playing'||cinematic.isActive()
+  hudElement.inert=paused
+  keys.clear()
+  drag=null
+  player.releaseJump()
+  fishing.release()
+  if(paused){
+    if(document.pointerLockElement===canvas){
+      captured=false
+      document.exitPointerLock()
+    }
+  }else canvas.focus()
+}
 function respawn(){
   hp=maxHp
   dryTime=0
@@ -145,7 +219,7 @@ function refreshMode(){
     mode=1
   }
   resize()
-  canvas.focus()
+  if(!paused)canvas.focus()
 }
 function switchDeck(){
   if(paused || !player.interaction())return
@@ -348,7 +422,7 @@ selector.onchange=()=>{
   const walking=player.active
   state.spec=spec=vessels[selector.value]
   Object.assign(state,stopped)
-  if(overlaps(true))returnToPort()
+  if(menu.getState()==='menu'||overlaps(true))returnToPort()
   else foam.reset()
   mountVessel()
   skySystem.setVessel(spec)
@@ -357,6 +431,7 @@ selector.onchange=()=>{
   if(walking)player.embark()
   refreshMode()
   try{localStorage.setItem(vesselKey,spec.id)}catch{}
+  if(menu.getState()==='menu')return
   overlay()
   toast('Tekne · '+spec.name)
 }
@@ -436,7 +511,32 @@ function pose(dt){
   boat.rotation.set(trim+visualSpeed*.0026*response,-yaw,spec.platform?clamp(roll,-heelLimit,heelLimit):roll,'YXZ')
   boat.updateMatrixWorld()
   model.animate(t,Math.abs(visualSpeed))
-  if(!drag && Math.abs(v)>.7 && mode!==1) orbit=damp(orbit,0,1.45,dt)
+  if(cinematic.isActive()){
+    cinematic.update(dt,t,camera)
+  }else if(menu.getState()==='menu'||menu.getState()==='loading'){
+    const angle=.48+.28*Math.sin(t*.077)
+    camera.position.set(-50+68*Math.sin(angle),17+2*Math.cos(t*.09),-43+68*Math.cos(angle))
+    camera.lookAt(-64,5,-56)
+  }else if(!player.active){
+    driveCamera(visualSpeed,dt)
+  }
+  if(player.active&&!paused){
+    player.update(dt,t,camera,false,fishing.active)
+    if(fishing.active&&!player.fishingDeck)fishing.toggle(false)
+    fishing.update(dt,t,state,camera)
+    const hideRod=!player.canFish,hideJump=hudElement.dataset.location==='tower'
+    if(rodButton.hidden!==hideRod)rodButton.hidden=hideRod
+    if(jumpBtn.hidden!==hideJump)jumpBtn.hidden=hideJump
+  }
+  const focus=player.active?camera.position:boat.position
+  sun.target.position.copy(focus).divideScalar(texelSize).round().multiplyScalar(texelSize)
+  lighting(dt)
+  sternLamp.intensity=spec.lamp[3]*Math.max(dusk,wx.mist,wx.gale)
+}
+function driveCamera(visualSpeed,dt){
+  const {x,z,yaw}=state
+  const sin=Math.sin(yaw),cos=Math.cos(yaw)
+  if(!drag && Math.abs(state.v)>.7 && mode!==1) orbit=damp(orbit,0,1.45,dt)
   const angle=yaw+orbit
   if(mode===1){
     const [forward,eye]=spec.bridge
@@ -464,30 +564,21 @@ function pose(dt){
   }
   camera.position.copy(position)
   camera.lookAt(gaze)
-  if(player.active){
-    player.update(dt,t,camera,false,fishing.active)
-    if(fishing.active&&!player.fishingDeck)fishing.toggle(false)
-    fishing.update(dt,t,state,camera)
-    const hideRod=!player.canFish,hideJump=hudElement.dataset.location==='tower'
-    if(rodButton.hidden!==hideRod)rodButton.hidden=hideRod
-    if(jumpBtn.hidden!==hideJump)jumpBtn.hidden=hideJump
-  }
-  const focus=player.active?camera.position:boat.position
-  sun.target.position.copy(focus).divideScalar(texelSize).round().multiplyScalar(texelSize)
-  lighting(dt)
-  sternLamp.intensity=spec.lamp[3]*Math.max(dusk,wx.mist,wx.gale)
 }
 
 let audio,engine,wind,master,motor,waterNoise,seaFilter
-function toggleSound(){
+let soundOn=true
+function ensureAudio(){
+  if(!window.AudioContext)return
   if(!audio){
     audio=new AudioContext()
     master=audio.createGain()
-    master.gain.value=.31
+    master.gain.value=soundOn?.31:0
     master.connect(audio.destination)
     engine=audio.createOscillator()
     engine.type='triangle'
     motor=audio.createGain()
+    motor.gain.value=0
     engine.connect(motor).connect(master)
     engine.start()
     waterNoise=audio.createBuffer(1,3*audio.sampleRate,audio.sampleRate)
@@ -500,15 +591,25 @@ function toggleSound(){
     filter.type='lowpass'
     filter.frequency.value=1150
     wind=audio.createGain()
+    wind.gain.value=0
     source.connect(filter).connect(wind).connect(master)
     source.start()
   }
-  const on=el('audio').getAttribute('aria-pressed')!=='true'
+  ambience.attach(audio,master)
+  if(soundOn)audio.resume().catch(()=>{})
+}
+function toggleSound(){
+  setSound(!soundOn)
+  ensureAudio()
+}
+function setSound(on){
+  soundOn=on
+  ambience.setMuted(!on)
+  if(audio)master.gain.value=on?.31:0
   el('audio').setAttribute('aria-pressed',String(on))
   el('audio').setAttribute('aria-label',on?'Sesi kapat':'Sesi aç')
   el('sound').setAttribute('d',on?'M16 8q4 4 0 8M19 5q7 7 0 14':'m16 10 5 5m0-5-5 5')
-  if(on)audio.resume()
-  else audio.suspend()
+  if(!on&&audio)audio.suspend().catch(()=>{})
 }
 function beep(start,end,duration,delay=0){
   if(!audio || audio.state!=='running')return
@@ -619,18 +720,22 @@ function bump(){
   note.stop(audio.currentTime+.36)
 }
 function overlay(which){
-  if(paused&&!mapOpen&&which!=='pause'&&!saveSpeed())return
-  fishing.release()
-  if(which)document.exitPointerLock?.()
-  keys.clear()
-  paused=!!which
-  mapOpen=which==='map'
-  el('overlay').hidden=!paused
-  el('panel').hidden=mapOpen
-  el('atlas').hidden=!mapOpen
-  if(mapOpen)chart(player.active?player.view:state,true,player.discovered)
-  if(audio && el('audio').getAttribute('aria-pressed')==='true') paused?audio.suspend():audio.resume()
-  if(!paused)canvas.focus()
+  if(cinematic.isActive()||menu.getState()==='loading'||menu.getState()==='menu')return
+  if(which==='pause'){
+    menu.openSettings(false)
+  }else if(which==='map'){
+    mapOpen=true
+    menu.setState('paused')
+    el('overlay').hidden=false
+    el('panel').hidden=true
+    el('atlas').hidden=false
+    chart(player.active?player.view:state,true,player.discovered)
+  }else{
+    if(!mapOpen&&!saveSpeed())return
+    mapOpen=false
+    el('atlas').hidden=true
+    menu.closeSettings()
+  }
 }
 function changeCamera(){
   if(player.active){
@@ -646,11 +751,15 @@ function changeCamera(){
   toast(cameras[mode])
 }
 el('pause').onclick=()=>overlay('pause')
-el('resume').onclick=()=>overlay()
+// menu.js owns resume, backdrop and Escape for start-menu settings.
+el('overlay').onclick=e=>{
+  if(menu.getState()==='paused'&&(e.target===e.currentTarget||e.target===el('resume')))overlay()
+}
 el('chart').onclick=()=>overlay('map')
 el('atlas').onclick=()=>overlay()
 el('cam').onclick=changeCamera
 el('audio').onclick=toggleSound
+setSound(soundOn)
 el('restart').onclick=()=>{
   returnToPort()
   respawn()
@@ -660,6 +769,15 @@ el('restart').onclick=()=>{
 const arrows={ArrowUp:'KeyW',ArrowDown:'KeyS',ArrowLeft:'KeyA',ArrowRight:'KeyD'}
 const drive=['KeyW','KeyA','KeyS','KeyD','Space']
 window.addEventListener('keydown',e=>{
+  if(cinematic.isActive()){
+    if(e.code==='Space'||e.code==='Escape'){
+      e.preventDefault()
+      if(!e.repeat)cinematic.skip()
+    }
+    return
+  }
+  if(menu.getState()==='loading'||menu.getState()==='menu')return
+  if(paused&&e.target!==limit&&e.code!=='Escape'&&!(mapOpen&&e.code==='KeyM'))return
   if(e.target.tagName==='SELECT'&&e.key!=='Escape')return
   if(e.target===limit){
     if(e.key==='Enter'){e.preventDefault();overlay()}
@@ -710,9 +828,10 @@ window.addEventListener('keyup',e=>{
   if(e.code==='KeyQ'&&fishing.active&&!paused)fishing.input(false,state)
 })
 window.addEventListener('blur',()=>{keys.clear();drag=null;player.releaseJump();fishing.release()})
-document.addEventListener('visibilitychange',()=>{if(document.hidden && (player.active||Math.abs(state.v)>.1))overlay('pause')})
+document.addEventListener('visibilitychange',()=>{if(!paused&&document.hidden && (player.active||Math.abs(state.v)>.1))overlay('pause')})
 for(const button of document.querySelectorAll('[data-key]')){
   button.onpointerdown=e=>{
+    if(paused)return
     button.setPointerCapture(e.pointerId)
     keys.add(button.dataset.key)
     button.classList.add('pressed')
@@ -737,7 +856,8 @@ canvas.onpointerdown=e=>{
       return
     }
     if(canvas.requestPointerLock && document.pointerLockElement!==canvas){
-      canvas.requestPointerLock()?.catch(()=>toast('Sürükleyerek veya ok tuşlarıyla bak'))
+      const fallback=()=>toast('Sürükleyerek veya ok tuşlarıyla bak')
+      try{canvas.requestPointerLock()?.catch(fallback)}catch{fallback()}
     }
   }
   canvas.setPointerCapture(e.pointerId)
@@ -750,6 +870,7 @@ let captured=false
 document.addEventListener('pointerlockchange',()=>{
  const was=captured
  captured=document.pointerLockElement===canvas
+ if(captured&&paused){captured=false;document.exitPointerLock();return}
  if(was&&!captured&&!paused&&player.active)overlay('pause')
 })
 document.addEventListener('mousemove',e=>{
@@ -758,7 +879,7 @@ document.addEventListener('mousemove',e=>{
   }
 })
 canvas.onpointermove=e=>{
-  if(!drag||document.pointerLockElement===canvas)return
+  if(paused||!drag||document.pointerLockElement===canvas)return
   if(player.active){
     player.look((e.clientX-drag.x)*1.7,(e.clientY-drag.y)*1.7)
     drag={x:e.clientX,y:e.clientY}
@@ -771,6 +892,7 @@ canvas.onpointermove=e=>{
 }
 canvas.onlostpointercapture=()=>drag=null
 canvas.onwheel=e=>{
+  if(paused)return
   if(!el('inventory').hidden){
     el('inventory').scrollTop+=e.deltaY
     return
@@ -778,16 +900,28 @@ canvas.onwheel=e=>{
   if(player.active)player.zoomCamera(e.deltaY)
   else zoom=clamp(zoom*Math.exp(e.deltaY*.001),.71,1.8)
 }
-canvas.ondblclick=()=>{zoom=1;orbit=tilt=0}
+canvas.ondblclick=()=>{if(paused)return;zoom=1;orbit=tilt=0}
 player.embark()
 refreshMode()
-const clock=new T.Clock()
-function frame(){
-  requestAnimationFrame(frame)
-  const dt=Math.min(.1,clock.getDelta())
-  if(paused&&!redraw)return
+function updateAmbience(dt){
+  const {x,y,z}=player.active?player.getPlayerPose():boat.position
+  const {island,distance}=islandAt(x,z)
+  const townDistance=island===land[0]
+    ?Math.min(Math.hypot(x+55,z+107),Math.hypot(x+50,z+66))
+    :island?.town?Math.hypot(x-island.x,z-island.z):Infinity
+  ambience.update(dt,t,{
+    x,y,z,onLand:player.active&&player.grounded&&!player.deck,inWater:player.wet||player.wading,
+    onDeck:!player.active||player.deck,distToShore:distance,treeDensity:canopyDensity(x,z,14),
+    townWeight:1-T.MathUtils.smoothstep(townDistance,14,48),
+    dusk,gale:wx.gale,rain:wx.rain,speed:player.active?player.speed:Math.abs(state.v)
+  })
+}
+function renderFrame(dt){
+  const frozen=menu.getState()==='paused'
+  if(!frozen)advance(dt)
+  updateAmbience(dt)
+  if(frozen&&!redraw)return
   redraw=false
-  if(!paused)advance(dt)
   sunDir.subVectors(sun.position,sun.target.position).normalize()
   const hdrOn=graphics.hdr==='on'
   if(hdrOn)scene.environmentIntensity=.16*(1-.55*Math.max(dusk,wx.gale,wx.mist))
@@ -795,7 +929,7 @@ function frame(){
   sea.prepare(camera,t,state,foam.mesh,dusk)
   if(!postfx.active)renderer.render(scene,camera)
   else postfx.render(camera,sunDir,dusk,wx)
-  fishing.draw(renderer,dusk)
+  if(!paused)fishing.draw(renderer,dusk)
   if(!paused)hud(player.active?player.view:state)
 }
 function advance(dt){
@@ -803,24 +937,29 @@ function advance(dt){
   if(renderer.shadowMap.enabled&&++frameIndex%shadowInterval===0)renderer.shadowMap.needsUpdate=true
   t+=dt
   skySystem.evolve(dt)
-  elapsed+=dt
-  while(elapsed>=1/120){
-    step(1/120)
-    elapsed-=1/120
-  }
-  if(player.active){
-    const scale=dt*650
-    player.look((keys.has('ArrowRight')-keys.has('ArrowLeft'))*scale,(keys.has('ArrowDown')-keys.has('ArrowUp'))*scale)
+  if(!paused){
+    elapsed+=dt
+    while(elapsed>=1/120){
+      step(1/120)
+      elapsed-=1/120
+    }
+    if(player.active){
+      const scale=dt*650
+      player.look((keys.has('ArrowRight')-keys.has('ArrowLeft'))*scale,(keys.has('ArrowDown')-keys.has('ArrowUp'))*scale)
+    }
   }
   pose(dt)
-  shark.update(dt,t,paused)
-  if(player.active&&player.wet)dryTime=0
-  else if(hp<maxHp){
-    dryTime+=dt
-    if(dryTime>=3)hp=Math.min(maxHp,hp+8*dt)
+  if(!paused){
+    shark.update(dt,t,false)
+    if(player.active&&player.wet)dryTime=0
+    else if(hp<maxHp){
+      dryTime+=dt
+      if(dryTime>=3)hp=Math.min(maxHp,hp+8*dt)
+    }
+    updateHealth(hp,maxHp,shark.active)
   }
-  updateHealth(hp,maxHp,shark.active)
   skySystem.update(dt,t,camera,sun,ambient,stepSound)
+  // Ocean owns the ribbon, including its lighting uniforms, resets and effects level.
   foam.update(dt,t,state,camera.position)
   if(audio){
     const power=Math.min(1,Math.abs(state.v)/16)
@@ -832,4 +971,34 @@ function advance(dt){
     wind.gain.setTargetAtTime(.125+power*.32+.18*rush+wx.rain*.16+wx.gale*.15-.07*wx.mist,audio.currentTime,.12)
   }
 }
-frame()
+await stage(84,'Gölgeler ve deniz derleniyor...')
+pose(0)
+renderer.compile(scene,camera)
+const clock=new T.Clock()
+for(let i=0;i<2;i++){
+  await nextFrame()
+  renderFrame(Math.min(.1,clock.getDelta()))
+}
+window.__PRUVA_DEBUG__=Object.freeze({
+  menu:menu.getState,cinematic:cinematic.getPhase,ambience:ambience.getState,
+  getCamera:()=>({...camera.position,fov:camera.fov}),
+  wakeTrail:foam.trail.getDebugInfo,getVillagers:()=>({miller:environment.villagers.millerInfo()}),
+  getState:()=>({...state,spec:spec.id,hp}),
+  getPlayer:()=>({...player.getPlayerPose(),active:player.active,deck:player.deck,
+    grounded:player.grounded,cameraMode:player.cameraMode}),
+  teleportFeet(x,y,z){
+    if(paused||!player.teleportFeet(x,y,z))return false
+    Object.assign(state,stopped)
+    refreshMode()
+    return true
+  }
+})
+el('startMenu').inert=false
+menu.ready()
+function frame(){
+  renderFrame(Math.min(.1,clock.getDelta()))
+  requestAnimationFrame(frame)
+}
+requestAnimationFrame(frame)
+}
+boot()

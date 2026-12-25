@@ -1,7 +1,7 @@
 import {residence} from './bay.js'
 import * as T from 'three'
 import {kit,V,pick,random,tau,surface} from './mesh.js'
-import {solid,solidCyl,platform} from './terrain.js'
+import {solid,solidCyl,solidRock,platform} from './terrain.js'
 
 export const towers=[]
 const timber=0x905232,iron=0x19394a,sail=0xffedcc
@@ -90,7 +90,7 @@ export function port(b,obstacles){
       const x=-50+s*2.43,z=-38-i*4
       b.cyl(0x623f31,x,.65,z,.18,4)
       b.cyl(0xd2ab73,x,2.39,z,.199,.16)
-      solid(x,z,.36,.36,-2,2.65,true)
+      solid(x,z,.36,.36,-2,2.65,true,'wood')
       if(i>0)b.beam(V(x,2.34,z),V(x,2.34,z+4),.041,0xf0bf82)
     }
     for(let i=0;i<4;i++){
@@ -98,7 +98,7 @@ export function port(b,obstacles){
       b.box(timber,x,2.28,-39,1.26,1.26,1.26)
       b.box(0xcf8748,x,2.28,-39,1.08,1.08,1.31)
       b.box(timber,x,2.28,-38.33,1.44,.13,.08,0,0,.78)
-      solid(x,-39,1.28,1.28,1.5,2.94)
+      solid(x,-39,1.26,1.26,1.65,2.91,false,'wood')
     }
     // Three stone inlays per side keep the procedural sequence after the port stable.
     for(let j=0;j<3;j++){
@@ -123,7 +123,7 @@ export function port(b,obstacles){
     for(const s of [-1,1]){
       const x=-50+s*2.3
       b.box(0xc79c71,x,y-.3,z,.31,1.05,.53)
-      solid(x,z,.34,.56,y-.85,y+.55)
+      solid(x,z,.31,.53,y-.825,y+.225,false,'stone',false)
     }
     if(i%10===0)lantern(b,-52.28,y+.2,z)
   }
@@ -131,14 +131,17 @@ export function port(b,obstacles){
 export function lookout(b,x,y,z,custom=false){
   towers.push({x,y,z})
   if(custom){
-    solidCyl(x,z,5.05,y-1.5,y+2.1,'stone')
-    solidCyl(x,z,3.72,y+2,y+23,'stone')
-    solid(x,z+4.75,2.55,2.35,y-1,y+4.15)
+    solidCyl(x,z,4.58,y-1.2,y+1.68,'stone')
+    solidCyl(x,z,3.62,y+1.68,y+23,'stone')
+    solid(x,z+4.05,2.2,1.55,y-.075,y+3.775)
+    solid(x,z+4.05,2.48,1.78,y+3.73,y+3.97)
+    platform(x,z+5.52,2.25,.55,y+.3)
+    platform(x,z+5.08,2.15,.65,y+.7)
     return
   }
-  solidCyl(x,z,4.62,y-1.5,y+2.2,'stone')
-  solidCyl(x,z,3.62,y+2.1,y+23,'stone')
-  solid(x,z+4.55,1.65,.45,y-1,y+3.3)
+  solidCyl(x,z,4.55,y-1.5,y+2,'stone')
+  solidCyl(x,z,3.55,y+2,y+23,'stone')
+  solid(x,z+4.55,1.5,.28,y-.03,y+3.17)
   b.box(iron,x,y+1.57,z+4.51,1.5,3.2,.16)
   b.box(0x138177,x,y+1.43,z+4.63,1.24,2.86,.12)
   b.cyl(0xeabe69,x,y+2.15,z+4.74,.28,.08,Math.PI/2)
@@ -153,37 +156,49 @@ export function landmark(b,x,z,y,i){
       const height=j===1?1.25:4.27
       b.cyl(0xffdfa8,px,y+height/2,pz,.39,height)
       b.box(0xc9a47b,px,y+height,pz,1.07,.32,1.07)
-      solid(px,pz,.81,.81,y,y+height,true)
+      solidCyl(px,pz,.39,y,y+height,'stone')
+      solid(px,pz,1.07,1.07,y+height-.16,y+height+.16)
     }
-    for(let j of [-2,-1,2])b.box(0xc6a380,x,y+4.54,z+j*2.48,7.43,.43,.96)
+    for(const j of [-2,-1,2]){
+      b.box(0xc6a380,x,y+4.54,z+j*2.48,7.43,.43,.96)
+      solid(x,z+j*2.48,7.43,.96,y+4.325,y+4.755)
+    }
   }else if(i%3===1){
     b.cyl(0x7b6148,x,y+.2,z,1.1,.4)
-    for(let j=0;j<10;j++)b.rock(0x999387,x+Math.cos(j*tau/10),y+.22,z+Math.sin(j*tau/10),.31,.28,.31)
+    solidCyl(x,z,1.1,y,y+.4,'stone')
+    for(let j=0;j<10;j++){
+      const rock=[x+Math.cos(j*tau/10),y+.22,z+Math.sin(j*tau/10),.31,.28,.31]
+      b.rock(0x999387,...rock)
+      solidRock(...rock)
+    }
     b.cone(0xff7c23,x,y+.81,z,.61,1.24)
     for(const s of [-1,1]){
       b.cyl(0x805338,x+3.1*s,y+.41,z,.42,3.92,Math.PI/2)
-      solid(x+3.1*s,z,.85,3.92,y,y+.8)
+      solid(x+3.1*s,z,.84,3.92,y-.01,y+.83,false,'wood')
     }
   }else{
     for(const s of [-1,1])for(const t of [-1,1]){
       b.cyl(timber,x+s*2.5,y+1.86,z+t*2.5,.145,3.72)
-      solid(x+s*2.5,z+t*2.5,.29,.29,y,y+3.8,true)
+      solid(x+s*2.5,z+t*2.5,.29,.29,y,y+3.72,true,'wood')
     }
     b.add(new T.CylinderGeometry(.1,4.7,1.68,4),0xd76839,x,y+4.4,z,1,1,1,0,Math.PI/4)
     b.box(timber,x,y+.46,z-1.93,3.35,.92,.53)
-    solid(x,z-1.93,3.35,.53,y,y+.92)
+    solid(x,z-1.93,3.35,.53,y,y+.92,false,'wood')
   }
 }
 
 export function square(b,x,z,y){
   platform(x,z,17.86,11.8,y+.025)
-  solidCyl(x,z,2.48,y-.5,y+2.95,'stone')
+  solidCyl(x,z,2.36,y-.5,y+.59,'stone')
+  solidCyl(x,z,1.14,y+.59,y+1.675,'stone')
+  solidCyl(x,z,.32,y+1.675,y+2.78,'stone')
   for(const sign of [-1,1]){
     const pz=z+sign*5.4
     b.box(timber,x,y+.51,pz,3,.14,.6)
     b.box(timber,x,y+.91,pz+.26*sign,3,.55,.12)
     for(const s of [-1,1])b.box(iron,x+s*1.1,y+.26,pz,.11,.52,.49)
-    solid(x,pz,3,.62,y,y+1.22)
+    solid(x,pz,3,.6,y,y+.58,false,'wood')
+    solid(x,pz+.26*sign,3,.12,y+.635,y+1.185,false,'wood',true)
     if(sign>0)lantern(b,x+5.2,y,pz)
   }
   garland(b,x,y+5.21,z+8,15)

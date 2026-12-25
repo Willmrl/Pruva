@@ -17,7 +17,7 @@ function wrapAngle(a){
   return Math.atan2(Math.sin(a),Math.cos(a))
 }
 
-export function explorer(scene,boat,state,keys,beep,stepSound){
+export function explorer(scene,boat,state,keys,beep,stepSound,{isNearMiller,onTalkMiller}={}){
   const walker=createWalker(scene)
   const placeLabel=el('place'),deckButton=el('deck'),returnLabel=el('returnLabel')
   const status=el('hud').dataset
@@ -138,6 +138,29 @@ export function explorer(scene,boat,state,keys,beep,stepSound){
     keys.clear()
   }
 
+  function getPlayerPose(){
+    const p=feet.clone()
+    if(deck){
+      const rel=shipPosition()
+      boat.localToWorld(p.set(rel.x,feet.y,rel.z))
+    }
+    const cp=Math.cos(pitch)
+    return {x:p.x,y:p.y,z:p.z,eyeY:wet?eyePos.y:p.y+1.57-crouchBlend*.51,yaw,pitch,
+      lookX:Math.sin(yaw)*cp,lookY:Math.sin(pitch),lookZ:-Math.cos(yaw)*cp}
+  }
+  function setFirstPerson(){
+    camMode=camBlend=0
+    walker.hide()
+  }
+  function teleportFeet(x,y,z){
+    if(![x,y,z].every(Number.isFinite))return false
+    embark()
+    deck=grounded=false
+    feet.set(x,y,z)
+    visualY=y
+    return true
+  }
+  const canTalk=()=>grounded&&!tower&&!wet&&onTalkMiller&&isNearMiller?.(feet,3.2)
   function interaction(){
     if(!active)return 'Güverteye in'
     if(deck && state.spec.platform){
@@ -149,6 +172,7 @@ export function explorer(scene,boat,state,keys,beep,stepSound){
     if(grounded&&service(feet))return service(feet)
     const door=grounded&&!deck&&!tower?nearbyDoor(feet):null
     if(door)return door.open?'Kapıyı kapat':'Kapıyı aç'
+    if(canTalk())return 'Konuş'
     if(nearTower)return 'Fenere çık'
     if(aboard()<state.spec.boardingRange)return 'Tekneye çık'
     return ''
@@ -168,6 +192,10 @@ export function explorer(scene,boat,state,keys,beep,stepSound){
     if(door){
       toggleDoor(door)
       playStep('door',1)
+      return 'inline'
+    }
+    if(canTalk()){
+      onTalkMiller(getPlayerPose())
       return 'inline'
     }
     if(tower){
@@ -290,11 +318,13 @@ export function explorer(scene,boat,state,keys,beep,stepSound){
       const p=local(tx,tz)
       const ontoDeck=onStern(p)&&!occupied(p)
       const info=surfaceInfo(tx,tz)
-      const topY=ontoDeck?state.spec.deckY:info.y
+      const support=ontoDeck?null:solidSupport(tx,tz,baseY,maxRise,false)
+      const ledge=support&&!support.steep&&support.y>info.y
+      const topY=ontoDeck?state.spec.deckY:ledge?support.y:info.y
       const rise=topY-baseY
       if(rise<minRise || rise>maxRise)continue
       if(!ontoDeck && blocked(tx,tz,topY,1.55))continue
-      if(!ontoDeck && !info.platform){
+      if(!ontoDeck && !ledge && !info.platform){
         const sl=terrainSlope(tx,tz)
         if(sl.ny<.62)continue
       }
@@ -308,7 +338,7 @@ export function explorer(scene,boat,state,keys,beep,stepSound){
         fromX:feet.x,fromY:wet?baseY-.5:feet.y,fromZ:feet.z,
         toX:tx,toY:topY,toZ:tz,
         toDeck:ontoDeck,
-        kind:ontoDeck?'wood':info.kind
+        kind:ontoDeck?'wood':ledge?support.kind:info.kind
       }
       wet=wading=crouch=grounded=false
       deck=false
@@ -899,6 +929,9 @@ export function explorer(scene,boat,state,keys,beep,stepSound){
     get yaw(){return yaw},
     get view(){return view},
     get stride(){return Math.sin(stridePhase)*Math.min(speed,6)/6},
+    get grounded(){return grounded},
+    get speed(){return speed},
+    getPlayerPose,setFirstPerson,teleportFeet,
     discovered,update,embark,interaction,use,look,
     jump:()=>{jumpBuffer=.16;jumpHeld=true},
     releaseJump:()=>{jumpHeld=false},

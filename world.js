@@ -1,9 +1,9 @@
 import {villagers} from './villagers.js'
 import {weather as wx,setShelf,height as waterLevel} from './swell.js'
-import {unlocked} from './market.js'
+import {radar,unlocked} from './market.js'
 import {waterfront} from './waterfront.js'
 import {village,pine} from './bay.js'
-import {terrainFace,solid,surfaceAt,solidCyl,solidCone,solidEllipsoid} from './terrain.js'
+import {terrainFace,solid,solidRock,surfaceAt,solidCyl,solidCone,solidEllipsoid} from './terrain.js'
 import {cottage,landmark,port,lookout,square,windmill,mills} from './town.js'
 import * as T from 'three'
 import {kit,V,random,pick,surface,tau} from './mesh.js'
@@ -134,6 +134,7 @@ function buildIsland(scene,[x,z,r,peak,name],index){
   b.add(beach,null,0,0,0)
   const lighthouse=[0,4,10].includes(index)
   const town=[0,2,3,6,8,9].includes(index)
+  island.town=town
   if(lighthouse){
     const tx=x+(index===0?11.5:r*.17),tz=z+r*.15
     if(index===0)lookout(b,tx,h,tz,true)
@@ -168,7 +169,7 @@ function buildIsland(scene,[x,z,r,peak,name],index){
       const groundY=surfaceAt(sx,sz)
       if(groundY<.5)splashSites.push({x:sx,z:sz,level:Math.max(groundY,-.17),angle:a,next:0})
     }
-    if(rise>.28)solid(p.x,p.z,w*2,w*2,y-1,y+rise,true)
+    if(rise>.14)solidRock(p.x,y-.1,p.z,w,rise,w,0,a)
   }
   for(let i=0;i<r*1.95;i++){
     const a=random(0,tau), dist=Math.sqrt(random())*.79
@@ -201,7 +202,9 @@ function harbour(scene){
     const angle=i/16*Math.PI
     const x=marks[1][0]-22+21*Math.cos(angle)
     const z=marks[1][1]+10-10*Math.cos(angle)
-    b.rock(pick([0xd3b890,0xb5a089,0xcdb396]),x,5+18*Math.sin(angle),z,5.45,6.4,7.8,.5*Math.sin(i),i*.81,angle*.15)
+    const rock=[x,5+18*Math.sin(angle),z,5.45,6.4,7.8,.5*Math.sin(i),i*.81,angle*.15]
+    b.rock(pick([0xd3b890,0xb5a089,0xcdb396]),...rock)
+    solidRock(...rock)
     if(i%2===0) tree(b,x,9+18*Math.sin(angle),z,random(3,6))
   }
   const mesh=b.mesh()
@@ -307,16 +310,24 @@ export function createWorld(scene){
   const updateVillagers=villagers(scene)
   mills.push(scene.getObjectByName("Meltem"))
   const radarBox=scene.getObjectByName('Radar')
-  solid(-102.57,-109.52,.96,1.32,9.5,11.4)
-  solid(-63,-60.44,3.9,1.16,1.54,2.68)
-  for(const s of [-1,1])solidCyl(-63+s*1.86,-60.44,.11,1.4,4.35,'wood')
+  const radarSolid=solid(radar.x,radar.z,.76,1.18,9.9,11)
+  radarSolid.enabled=radarBox.visible=!unlocked()
+  solid(-63,-60.44,3.9,1.16,1.54,2.61,false,'wood')
+  for(const s of [-1,1])solidCyl(-63+s*1.86,-60.44,.075,1.54,4.28,'wood')
   for(const [x,z] of [[-197,-192],[-190,-198],[-183,-194]])solid(x,z,4.32,4.6,21,23.6)
   for(const s of [-1,1]){
-    solid(-190+3*s,-184,.7,3.25,21,21.67)
-    solid(-190+5*s,-187,.18,.18,21,25.6)
-    solid(-190+5.8*s,-186,1.42,.94,21,23.46)
+    solid(-190+3*s,-184.02,.7,3.24,21,21.69,false,'wood')
+    solid(-190+5*s,-187,.166,.166,21,25.62,true,'wood')
+    for(let j=0;j<3;j++){
+      const base=21.1+j*.7
+      solid(-190+(5.6+j*.22)*s,-186,.94,.92,base,base+.78,false,'wood')
+    }
   }
-  solid(-190,-184,2.32,2.32,21,21.65,true)
+  solidCyl(-190,-184,1,21,21.69,'wood')
+  for(let j=0;j<15;j++){
+    const a=j*tau/15
+    solidEllipsoid(-190+1.26*Math.cos(a),21.19,-184-1.26*Math.sin(a),.32,.26,.32,'stone')
+  }
   const campLight=new T.PointLight(0xff8c36,0,10)
   campLight.visible=true
   campLight.position.set(-190,22.54,-184)
@@ -441,7 +452,7 @@ export function createWorld(scene){
       a.mesh.visible=(x-a.x)**2+(z-a.z)**2<(limit+a.r)**2
     }
     updateVillagers(t,camera,detail)
-    radarBox.visible=!unlocked()
+    radarSolid.enabled=radarBox.visible=!unlocked()
     campLight.intensity=campLight.position.distanceToSquared(camera.position)<1800?7+2*Math.sin(t*9)+Math.sin(t*15):0
     scene.userData.updateRoom(camera.position)
     // The decorative horizon must never turn into a navigable mountain range.
@@ -485,7 +496,7 @@ export function createWorld(scene){
     }
     flockMesh.instanceMatrix.needsUpdate=true
   }
-  return {update,setViewDistance,setEffects}
+  return {update,setViewDistance,setEffects,villagers:updateVillagers}
 }
 // Rasterise the same 64-sided rings used to build the sand mesh.
 // Red: distance from waterline, green: beach elevation, blue: shallow shelf.

@@ -2,9 +2,11 @@ import {shops,unlocked,balance} from './market.js'
 import {land,marks,seaBounds} from './world.js'
 import {tau} from './mesh.js'
 export const el=id=>document.getElementById(id)
+const suppressed=()=>document.body.matches('.inCinematic,.state-loading,.state-menu,.state-intro')
 const health=el('healthWrap'),healthFill=el('healthFill'),healthText=el('healthText')
 let shownHp,shownMax,shownDanger,healthColor
 export function updateHealth(hp,maxHp,danger){
+  if(suppressed())return
   if(shownDanger!==danger){
     health.classList.toggle('danger',danger)
     shownDanger=danger
@@ -22,6 +24,7 @@ export function updateHealth(hp,maxHp,danger){
   shownMax=maxHp
 }
 export function flashDamage(){
+  if(suppressed())return
   el('damageFlash').animate([{opacity:0},{opacity:1,offset:.09},{opacity:0}],{duration:490})
 }
 const white='#f7fcff',amber='#ffcf6b',navy='#07293f'
@@ -254,6 +257,7 @@ export function chart(state,full=false,discovered){
   c.restore()
 }
 export function hud(state){
+  if(suppressed())return
   if(!state.boat)gauge(state)
   heading(state)
   const wallet=balance()+' para'
@@ -269,6 +273,7 @@ export function hud(state){
 }
 let toastTimer
 export function toast(text){
+  if(suppressed())return
   clearTimeout(toastTimer)
   notice.textContent=text
   notice.style.opacity=1
