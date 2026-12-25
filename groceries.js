@@ -173,7 +173,6 @@ export function stockMarket(boat,geometry,material){
     if(hit?.object!==selected?.object||hit?.instanceId!==selected?.instanceId){
       highlight(selected,false)
       highlight(hit,true)
-      el('reticle').classList.toggle('target',!!hit)
     }
     selected=hit
     return hit?.object.name
@@ -182,19 +181,20 @@ export function stockMarket(boat,geometry,material){
   function take(){
     if(!selected)return
     const {object:mesh,instanceId:i}=selected
-    aim(null)
-    // Swap the final instance into the vacant slot. Saved IDs stay stable.
     const ids=mesh.userData.ids
     const takenId=ids[i]
     const code=ship.stock[takenId][0]
+    const item={id:'grocery:'+code,code,name:mesh.name,category:'grocery'}
+    if(pickupHandler?.(item)==='blocked')return 'blocked'
+    aim(null)
+    // Swap the final instance into the vacant slot. Saved IDs stay stable.
     collected.add(takenId)
     mesh.getMatrixAt(--mesh.count,transform)
     mesh.setMatrixAt(i,transform)
     ids[i]=ids[mesh.count]
     ids.pop()
     mesh.instanceMatrix.needsUpdate=true
-    pickupHandler?.(code,mesh.name)
-    let message=mesh.name+'  +1  ·  1–4 / I Envanter'
+    let message=mesh.name+' ele alındı · 1–4 Yuvaya koy · Q Fırlat'
     try{localStorage.setItem(key,JSON.stringify([...collected]))}
     catch{message+=' · Yalnız bu oturum'}
     updateInventory()

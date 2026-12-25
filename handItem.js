@@ -5,10 +5,12 @@ import ship from './models/market-ship.json'
 
 const {damp,clamp}=T.MathUtils
 const navy=0x112535,ivory=0xfdf5ce,skin=0xd7a882,sleeve=0xffac1b
+const productInertia={bottle:1.4,jar:1.26,carton:1.2,bread:1.25,can:.95,fruit:.85}
 
-function buildProductMesh(code){
+export function buildProductMesh(code,forWorld=false){
+  if(code==='bread')code='loaf'
   const entry=ship.products[code]
-  if(!entry)return new T.Group()
+  if(!Array.isArray(entry))return new T.Group()
   const [,kind,paint]=entry
   const b=kit()
   if(kind==='bread'){
@@ -57,25 +59,91 @@ function buildProductMesh(code){
     b.box(0xffcd68,0,.052,0,.107,.028,.048)
   }
   const m=b.mesh()
-  m.rotation.set(.1,-.38,.08)
+  if(forWorld)m.geometry.center()
+  else m.rotation.set(.1,-.38,.08)
   return m
 }
 
-function buildFishMesh(index){
+function fishScale(type,weight){
+  if(!Number.isFinite(weight))return 1
+  const energy=clamp((weight-type.min)/Math.max(.01,type.max-type.min),0,1)
+  return clamp(.64+.16*Math.sqrt(Math.max(0,weight))+.24*energy,.72,1.35)
+}
+
+export function buildFishMesh(index,weight,forWorld=false){
   const type=species[index]
   if(!type)return new T.Group()
   const fish=createFish(type)
   fish.visible=true
-  fish.geometry.computeBoundingBox()
+  fish.geometry.center()
   const size=fish.geometry.boundingBox.getSize(new T.Vector3())
   const span=Math.max(size.x,size.y,size.z,.1)
-  const scale=.36/span
-  fish.scale.setScalar(scale)
+  fish.scale.setScalar(.36/span)
+  // The tail is at -X in every species. Bend only the rear third, keeping
+  // the centre of the body aligned with the physics origin.
+  const p=fish.geometry.attributes.position
+  const tail=new T.BufferAttribute(new Float32Array(p.count*3),3)
+  for(let i=0;i<p.count;i++){
+    const u=clamp((-p.getX(i)/span-.15)/.35,0,1)
+    tail.setZ(i,span*.12*u*u)
+  }
+  fish.geometry.morphTargetsRelative=true
+  fish.geometry.morphAttributes.position=[tail]
+  fish.updateMorphTargets()
   const wrap=new T.Group()
-  fish.rotation.set(.08,Math.PI*.14,.18)
-  fish.position.set(-.035,.045,0)
+  wrap.scale.setScalar(fishScale(type,weight))
+  if(!forWorld){
+    fish.rotation.set(.08,Math.PI*.14,.18)
+    wrap.position.set(-.035,.045,0)
+  }
   wrap.add(fish)
   return wrap
+}
+
+// Shared by the rod and the hand, with independent state for each view.
+// Turns are radians since the last frame. Velocities are world metres/sec.
+export function createViewInertia(){
+  const posOff=V(),posVel=V(),rotOff=V(),rotVel=V()
+  const posTarget=V(),rotTarget=V(),motion=V(),inverse=new T.Quaternion()
+  let mode='spring',lastVy=0
+  function setPhysicsMode(value){
+    mode=value==='lerp'?'lerp':'spring'
+    if(mode==='lerp'){posVel.setScalar(0);rotVel.setScalar(0)}
+  }
+  function reset(){
+    lastVy=0
+    for(const v of [posOff,posVel,rotOff,rotVel])v.setScalar(0)
+  }
+  function update(dt,cam,mass,{dYaw=0,dPitch=0,vx=0,vy=0,vz=0}={}){
+    const step=clamp(dt,0,.1)
+    if(!step)return
+    const yaw=clamp(dYaw/step,-5,5),pitch=clamp(dPitch/step,-4,4)
+    const vertical=clamp(vy,-7,7),change=clamp(vertical-lastVy,-8,8)
+    lastVy=vertical
+    motion.set(vx,0,vz).clampLength(0,8)
+    if(vx||vz)motion.applyQuaternion(inverse.copy(cam.quaternion).invert())
+    const gain=Math.sqrt(mass)
+    posTarget.set(.014*yaw-.003*motion.x,-.012*pitch-.006*vertical,-.004*motion.z+.003*Math.abs(yaw)).multiplyScalar(gain)
+    rotTarget.set(-.029*pitch-.011*vertical,-.032*yaw,-.026*yaw+.007*motion.x).multiplyScalar(gain)
+    if(mode==='lerp'){
+      const alpha=damp(0,1,11/gain,step)
+      posOff.lerp(posTarget,alpha)
+      rotOff.lerp(rotTarget,alpha)
+      return
+    }
+    posVel.y-=change*.063*gain
+    rotVel.x-=change*.12*gain
+    // Semi-implicit Euler with short steps keeps the underdamped spring
+    // stable even on frames that take 100 ms.
+    const n=Math.ceil(step*120),h=step/n,k=310/mass,c=19/gain
+    for(let i=0;i<n;i++){
+      posVel.multiplyScalar(1-c*h).addScaledVector(posTarget,k*h).addScaledVector(posOff,-k*h)
+      rotVel.multiplyScalar(1-c*h).addScaledVector(rotTarget,k*h).addScaledVector(rotOff,-k*h)
+      posOff.addScaledVector(posVel,h)
+      rotOff.addScaledVector(rotVel,h)
+    }
+  }
+  return {posOff,rotOff,update,reset,setPhysicsMode,getPhysicsMode:()=>mode}
 }
 
 export function createHandView(){
@@ -87,6 +155,7 @@ export function createHandView(){
   rig.add(fill,key)
 
   const holder=new T.Group()
+  holder.visible=false
   rig.add(holder)
 
   // Stylized sailor hand + sleeve matching angler.js aesthetic
@@ -106,37 +175,50 @@ export function createHandView(){
   holder.add(mount)
 
   const cache=new Map()
+  const swayPhysics=createViewInertia()
   let activeId=null,activeMesh=null
-  let equipBlend=0,useTime=0
+  let equipBlend=0,useTime=0,charge=0,massFactor=1
 
-  function setItem(id){
-    if(id===activeId)return
-    if(activeMesh)activeMesh.visible=false
-    activeId=id||null
-    activeMesh=null
-    if(!activeId||activeId==='rod')return
-    if(!cache.has(activeId)){
-      let mesh=null
-      if(activeId.startsWith('grocery:'))mesh=buildProductMesh(activeId.slice(8))
-      else if(activeId.startsWith('fish:'))mesh=buildFishMesh(Number(activeId.slice(5)))
-      if(mesh){
-        mount.add(mesh)
-        cache.set(activeId,mesh)
+  function setItem(item){
+    const id=typeof item==='string'?item:item?.id
+    const weight=Number.isFinite(item?.weight)?item.weight:undefined
+    if(id!==activeId){
+      if(activeMesh)activeMesh.visible=false
+      activeId=id
+      activeMesh=cache.get(id)
+      equipBlend=useTime=charge=0
+      swayPhysics.reset()
+      if(!activeMesh){
+        if(id?.startsWith('grocery:'))activeMesh=buildProductMesh(id.slice(8))
+        else if(id?.startsWith('fish:'))activeMesh=buildFishMesh(Number(id.slice(5)),weight)
+        if(!activeMesh||(!activeMesh.isMesh&&!activeMesh.children.length)){
+          activeMesh=null
+          holder.visible=false
+          return
+        }
+        mount.add(activeMesh)
+        cache.set(id,activeMesh)
       }
-    }
-    activeMesh=cache.get(activeId)||null
-    if(activeMesh){
       activeMesh.visible=true
-      equipBlend=0
-      useTime=0
+    }
+    if(!activeMesh)return
+    if(id.startsWith('fish:')){
+      const type=species[Number(id.slice(5))]
+      activeMesh.scale.setScalar(fishScale(type,weight))
+      massFactor=clamp(.85+.32*Math.sqrt(Math.max(0,weight??1)),.85,1.9)
+    }else{
+      const code=id.slice(8),kind=code==='bread'?'bread':ship.products[code]?.[1]
+      massFactor=code==='melon'?1.8:productInertia[kind]??1
     }
   }
+
+  function setThrowCharge(value){charge=clamp(value,0,1)}
 
   function triggerUse(){
     if(activeMesh)useTime=.52
   }
 
-  function update(dt,t,cam,stride,visible){
+  function update(dt,t,cam,stride,visible,inertia){
     holder.visible=!!(visible&&activeMesh)
     if(!holder.visible)return
     const step=clamp(dt,0,.1)
@@ -150,21 +232,24 @@ export function createHandView(){
     const rise=(1-equipBlend)*-.26
     const eatU=useTime>0?Math.sin((useTime/.52)*Math.PI):0
     const sway=stride||0
+    swayPhysics.update(step,cam,massFactor,inertia)
+    const {posOff,rotOff}=swayPhysics
+    const tension=Math.max(0,charge-.8)*5*Math.sin(t*68)
     holder.position.set(
-      .275*width-eatU*.16+.015*sway,
-      -.235+rise+eatU*.12+.008*Math.sin(t*2.2)+.016*Math.abs(sway),
-      -.45+eatU*.1
-    )
+      .275*width-eatU*.16+.015*sway-.045*charge+.002*tension,
+      -.235+rise+eatU*.12+.008*Math.sin(t*2.2)+.016*Math.abs(sway)+.095*charge,
+      -.45+eatU*.1+.11*charge
+    ).add(posOff)
     holder.rotation.set(
-      .12+eatU*.42-(1-equipBlend)*.55,
-      -.12-eatU*.38,
-      -.06+eatU*.22+.02*sway,
+      .12+eatU*.42-(1-equipBlend)*.55+.47*charge+rotOff.x,
+      -.12-eatU*.38-.22*charge+rotOff.y,
+      -.06+eatU*.22+.02*sway-.16*charge+.01*tension+rotOff.z,
       'YXZ'
     )
-    if(activeId&&activeId.startsWith('fish:')){
-      activeMesh.rotation.z=Math.sin(t*7.5)*.14
-    }else if(activeMesh){
-      activeMesh.rotation.z=0
+    if(activeId.startsWith('fish:')){
+      const phase=t*8/Math.sqrt(massFactor)
+      activeMesh.rotation.z=Math.sin(phase)*.13
+      activeMesh.children[0].morphTargetInfluences[0]=Math.sin(phase*2)*.68
     }
   }
 
@@ -178,5 +263,6 @@ export function createHandView(){
     renderer.autoClear=true
   }
 
-  return {setItem,triggerUse,update,draw,get active(){return !!holder.visible}}
+  const {setPhysicsMode,getPhysicsMode}=swayPhysics
+  return {setItem,setPhysicsMode,setThrowCharge,triggerUse,update,draw,getPhysicsMode,get active(){return !!holder.visible}}
 }

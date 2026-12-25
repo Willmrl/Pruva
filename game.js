@@ -17,9 +17,11 @@ import {createMenu} from './menu.js'
 import {createAmbience} from './ambience.js'
 import {createCinematic} from './cinematic.js'
 import {islandAt,canopyDensity,surfaceAt} from './terrain.js'
-import {setSellFishHandler} from './market.js'
-import {createHotbar} from './hotbar.js'
+import {setFishSellProvider,fishValue} from './market.js'
+import {createHotbar,itemMeta} from './hotbar.js'
 import {createHandView} from './handItem.js'
+import {createPhysicsWorld} from './physicsWorld.js'
+import {createPhysicsItems} from './physicsItems.js'
 
 const nextFrame=()=>new Promise(resolve=>requestAnimationFrame(resolve))
 async function boot(){
@@ -87,7 +89,7 @@ function lighting(dt){
 }
 const sunDir=V()
 const environment=createWorld(scene)
-await stage(38,'Modeller ve kıyılar kuruluyor...')
+await stage(24,'Fizik motoru hazırlanıyor...')
 const vesselKey='pruva.vessel.v1',selector=el('vessel')
 let spec=vessels.fishing
 try{if(localStorage.getItem(vesselKey)==='market')spec=vessels.market}catch{}
@@ -109,6 +111,12 @@ function mountVessel(){
   sternLamp.distance=spec.lamp[2]
 }
 mountVessel()
+boat.position.set(spec.spawn.x,0,spec.spawn.z)
+boat.rotation.y=-spec.spawn.yaw
+boat.updateMatrixWorld()
+const physics=await createPhysicsWorld(boat,()=>spec)
+const worldItems=createPhysicsItems(scene,physics,stepSound)
+await stage(38,'Modeller ve kıyılar kuruluyor...')
 const stopped={v:0,rudder:0,turn:0}
 const limit=el('limit')
 const state={...spec.spawn,...stopped,spec,maxKnots:32}
@@ -124,54 +132,83 @@ function saveSpeed(){
   return true
 }
 const keys=new Set()
-const damp=T.MathUtils.damp,clamp=T.MathUtils.clamp
+const {damp,clamp,lerp}=T.MathUtils
 let mode=1,orbit=0,tilt=0,zoom=1,t=0,paused=true,mapOpen=false,drag=null
 let elapsed=0,lastImpact=-2
+let prevCamYaw=null,prevCamPitch=null
 const canvas=el('sea'),rodButton=el('rod'),hudElement=el('hud')
 const player=explorer(scene,boat,state,keys,beep,stepSound,{
   isNearMiller:(pos,r)=>cinematic.isNearMiller(pos,r),
-  onTalkMiller:pose=>cinematic.startMiller(pose)
+  onTalkMiller:pose=>cinematic.startMiller(pose),
+  isHooked:()=>fishing.hasHookedFish,
+  aimWorldItem(cam){
+    if(!cam){worldItems.setHighlighted(null);return null}
+    const hit=worldItems.aim(cam)
+    if(!hit)return null
+    const weight=hit.id.startsWith('fish:')?' ('+hit.weight.toFixed(2).replace('.',',')+' kg)':''
+    hit.label=hit.name+weight+' al'
+    return hit
+  },
+  takeWorldItem
 })
 const hand=createHandView()
-let hotbar=null
+let hotbar=null,looseHeld=null
+let throwCharging=false,throwCharge=0
+const THROW_CHARGE_TIME=.85
+const throwMeter=el('throwMeter'),throwFill=el('throwFill')
 const fishing=setupFishing(scene,player,keys,beep,{
-  onCatch(kind){hotbar?.addItem('fish:'+kind,1)},
+  onReleaseFish({id,weight,pos,vel,quat}){
+    worldItems.spawnItem({id,weight,pos,vel,quat,angvel:{x:.8,y:1.5,z:-.6}})
+    stepSound('drop',.72)
+    toast(itemMeta(id).name+' kancadan bırakıldı')
+  },
   onToggle(enabled){
     if(!enabled&&hotbar?.getActiveItem()?.id==='rod')hotbar.select(-1,{toggle:false,silent:true})
+    syncHandVisual()
   }
 })
+const physicsKey='pruva.physics.v1'
+const physicsModes={handMode:'spring',worldMode:'calm'}
+const handModeSelect=el('handPhysicsMode'),worldModeSelect=el('worldPhysicsMode')
+function applyPhysicsModes(next,save=true){
+  if(['spring','lerp'].includes(next?.handMode))physicsModes.handMode=next.handMode
+  if(['calm','chaotic'].includes(next?.worldMode))physicsModes.worldMode=next.worldMode
+  hand.setPhysicsMode(physicsModes.handMode)
+  fishing.setRodPhysicsMode(physicsModes.handMode)
+  worldItems.setMode(physicsModes.worldMode)
+  if(handModeSelect)handModeSelect.value=physicsModes.handMode
+  if(worldModeSelect)worldModeSelect.value=physicsModes.worldMode
+  if(save)try{localStorage.setItem(physicsKey,JSON.stringify(physicsModes))}catch{}
+}
+let savedPhysics
+try{savedPhysics=JSON.parse(localStorage.getItem(physicsKey))}catch{}
+applyPhysicsModes(savedPhysics,false)
+if(handModeSelect)handModeSelect.onchange=()=>applyPhysicsModes({handMode:handModeSelect.value})
+if(worldModeSelect)worldModeSelect.onchange=()=>applyPhysicsModes({worldMode:worldModeSelect.value})
+
 const maxHp=100
 let hp=maxHp,dryTime=0
 hotbar=createHotbar({
   initialGroceries:collectedCounts(),
+  onLooseSlot:storeLoose,
   onEquipChange(item){
+    cancelThrowCharge()
     if(item?.id==='rod'){
-      hand.setItem(null)
-      if(player.canFish)fishing.toggle(true)
+      if(player.canFish||fishing.active)fishing.toggle(true)
       else{
-        fishing.toggle(false)
+        hotbar.select(-1,{toggle:false,silent:true})
         if(player.active&&!paused)toast('Burada olta kullanılamaz')
       }
-      return
-    }
-    if(fishing.active)fishing.toggle(false)
-    hand.setItem(item?.id||null)
+    }else if(fishing.active)fishing.toggle(false)
+    syncHandVisual()
   },
-  onConsume(meta){
-    hand.triggerUse()
-    stepSound(meta.verb==='içtin'?'drink':'eat',.9)
-    const before=hp
-    hp=Math.min(maxHp,hp+meta.heal)
-    updateHealth(hp,maxHp,shark.active)
-    const gained=Math.round(hp-before)
-    toast(gained>0?`${meta.name} ${meta.verb} · +${gained} Can`:`${meta.name} ${meta.verb}`)
-  },
+  onConsume:consumeGrocery,
   onDrop(meta){
-    stepSound('drop',.8)
+    spawnFromHand(meta)
     toast(meta.name+' bırakıldı')
   }
 })
-setPickupHandler(code=>hotbar.addItem('grocery:'+code,1))
+setPickupHandler(item=>equipLoose({...item,...itemMeta(item.id)}))
 setInventoryHandler(open=>{
   const isOpen=hotbar.toggleBackpack(open)
   if(isOpen&&document.pointerLockElement===canvas){
@@ -180,11 +217,164 @@ setInventoryHandler(open=>{
   }
   return isOpen
 })
-setSellFishHandler(()=>hotbar.clearFish())
 el('hotbarHint')?.addEventListener('click',e=>{
   e.stopPropagation()
-  if(!paused&&player.active&&hotbar.getActiveItem()?.category==='grocery')hotbar.consumeSelected()
+  if(!paused&&player.active)consumeHeld()
 })
+
+function syncHandVisual(){
+  const item=looseHeld||hotbar.getActiveItem()
+  hand.setItem(item?.locked?null:item)
+  hotbar.setLooseHint(looseHeld)
+}
+function setLooseHeld(item){
+  cancelThrowCharge()
+  looseHeld=item
+  syncHandVisual()
+}
+function computeThrowPose(charge){
+  const dir=camera.getWorldDirection(V()),right=V(1,0,0).applyQuaternion(camera.quaternion)
+  const {vx,vy,vz}=player.getVelocity()
+  const pos=camera.position.clone().addScaledVector(dir,.62).addScaledVector(right,.14)
+  pos.y=Math.max(pos.y-.1,surfaceAt(pos.x,pos.z)+.18)
+  const speed=lerp(1.8,14.5,charge)*worldItems.getThrowMultiplier()
+  const vel=dir.multiplyScalar(speed).addScaledVector(V(vx,vy,vz),.55)
+  vel.y+=lerp(.55,2.3,charge)
+  const angvel=charge<.15?V(.6,1,-.4):V(-8,5,4).multiplyScalar(.45+charge)
+  return {pos,vel,angvel,quat:camera.quaternion.clone()}
+}
+function spawnFromHand(item,charge=0){
+  const spawned=worldItems.spawnItem({id:item.id,weight:item.weight,...computeThrowPose(charge)})
+  stepSound('drop',charge>.25?.95:.6)
+  return spawned
+}
+function dropLooseQuietly(charge=0){
+  if(!looseHeld)return
+  spawnFromHand(looseHeld,charge)
+  setLooseHeld(null)
+}
+function blockHookedPickup(){
+  if(!fishing.hasHookedFish)return false
+  toast('Önce F ile balığı kancadan bırak')
+  return true
+}
+function equipLoose(item){
+  if(blockHookedPickup())return 'blocked'
+  if(fishing.active)fishing.toggle(false)
+  if(hotbar.getSelected()>=0)hotbar.select(-1,{toggle:false,silent:true})
+  dropLooseQuietly()
+  setLooseHeld(item)
+  return {...looseHeld}
+}
+function takeWorldItem(uid){
+  if(blockHookedPickup())return 'blocked'
+  const taken=worldItems.takeByUid(uid)
+  if(!taken)return 'blocked'
+  return equipLoose({...itemMeta(taken.id),weight:taken.weight})
+}
+function storeLoose(idx){
+  const result=hotbar.putIntoSlot(idx,looseHeld)
+  switch(result.action){
+    case 'placed':
+      setLooseHeld(null)
+      toast('Yuva '+(idx+1)+' içine kondu')
+      break
+    case 'swapped_to_hand':
+      setLooseHeld(result.displaced)
+      toast('Takas edildi · '+result.displaced.name)
+      break
+    case 'swapped_to_bag':
+      setLooseHeld(null)
+      toast('Yığın çantaya alındı')
+      break
+    case 'locked':
+      dropLooseQuietly()
+      hotbar.select(idx,{toggle:false})
+      break
+    default:return false
+  }
+  stepSound('slot',.65)
+  return true
+}
+function consumeGrocery(meta){
+  cancelThrowCharge()
+  hand.triggerUse()
+  stepSound(meta.verb==='içtin'?'drink':'eat',.9)
+  const before=hp
+  hp=Math.min(maxHp,hp+meta.heal)
+  updateHealth(hp,maxHp,shark.active)
+  const gained=Math.round(hp-before)
+  toast(gained>0?`${meta.name} ${meta.verb} · +${gained} Can`:`${meta.name} ${meta.verb}`)
+}
+function consumeHeld(){
+  if(looseHeld?.category==='grocery'){
+    consumeGrocery(looseHeld)
+    setLooseHeld(null)
+    return true
+  }
+  return !!hotbar.consumeSelected()
+}
+function canThrowCurrentItem(){
+  const item=looseHeld||hotbar.getActiveItem()
+  return player.active&&!paused&&!fishing.active&&!!item&&!item.locked
+}
+function updateThrowMeter(){
+  hand.setThrowCharge(throwCharge)
+  throwMeter.hidden=!throwCharging
+  throwMeter.setAttribute('aria-valuenow',String(Math.round(throwCharge*100)))
+  throwFill.style.transform='scaleX('+throwCharge+')'
+}
+function startThrowCharge(){
+  if(throwCharging||!canThrowCurrentItem())return false
+  throwCharging=true
+  throwCharge=0
+  updateThrowMeter()
+  return true
+}
+function cancelThrowCharge(){
+  if(!throwCharging)return
+  throwCharging=false
+  throwCharge=0
+  updateThrowMeter()
+}
+function releaseThrowCharge(){
+  if(!throwCharging)return null
+  const charge=throwCharge
+  cancelThrowCharge()
+  if(!canThrowCurrentItem())return null
+  const item=looseHeld||hotbar.popSelectedOne()
+  if(looseHeld)setLooseHeld(null)
+  return spawnFromHand(item,charge)
+}
+
+const counterFish=()=>worldItems.collectNear(-63,-60.44,4,'fish')
+const fishTotal=items=>items.reduce((sum,item)=>sum+fishValue(item.weight),0)
+const fishSellProvider={
+  inspect(){
+    const held=looseHeld||hotbar.getActiveItem()
+    const heldCount=Number(held?.category==='fish')
+    const nearby=counterFish(),inventory=hotbar.inspectFish()
+    // The active slot is already priced in inventory, a loose catch isn't.
+    const invCount=inventory.count-(looseHeld?0:heldCount)
+    const totalValue=inventory.totalValue+fishTotal(nearby)+(looseHeld&&heldCount?fishValue(held.weight):0)
+    return {count:heldCount+nearby.length+invCount,totalValue,heldCount,worldCount:nearby.length,invCount}
+  },
+  sell(){
+    let held=null
+    if(looseHeld?.category==='fish'){
+      held=looseHeld
+      setLooseHeld(null)
+    }else if(hotbar.getActiveItem()?.category==='fish')held=hotbar.popSelectedOne()
+    const nearby=worldItems.removeByUids(counterFish().map(item=>item.uid))
+    const inventory=hotbar.removeAllFish()
+    const breakdown={heldCount:Number(!!held),worldCount:nearby.length,invCount:inventory.length}
+    const count=breakdown.heldCount+nearby.length+inventory.length
+    const totalValue=(held?fishValue(held.weight):0)+fishTotal(nearby)+fishTotal(inventory)
+    return {count,totalValue,breakdown}
+  }
+}
+setFishSellProvider(fishSellProvider)
+
 const shark=createShark(scene,player,state,{
   alert(){
     stepSound('sharkAlert')
@@ -235,6 +425,8 @@ function syncControls(){
   drag=null
   player.releaseJump()
   fishing.release()
+  cancelThrowCharge()
+  prevCamYaw=prevCamPitch=null
   if(paused){
     if(document.pointerLockElement===canvas){
       captured=false
@@ -254,6 +446,8 @@ function refreshMode(){
   const walking=player.active
   keys.clear()
   drag=null
+  cancelThrowCharge()
+  prevCamYaw=prevCamPitch=null
   fishing.toggle(false)
   el('hud').classList.toggle('onDeck',walking)
   el('fishing').hidden=!walking
@@ -264,6 +458,7 @@ function refreshMode(){
   el('returnLabel').textContent=player.interaction()
   el('cam').hidden=false
   if(!walking){
+    dropLooseQuietly()
     hand.setItem(null)
     if(hotbar.getSelected()>=0)hotbar.select(-1,{toggle:false,silent:true})
     document.exitPointerLock?.()
@@ -289,11 +484,13 @@ function switchDeck(){
 function equip(){
   if(paused)return
   if(fishing.active){
-    fishing.toggle(false)
+    if(fishing.hasHookedFish)fishing.releaseHookedFish()
+    else fishing.toggle(false)
     canvas.focus()
     return
   }
   if(!player.canFish)return
+  dropLooseQuietly()
   hotbar.selectById('rod',{equipOnly:true})
   canvas.focus()
 }
@@ -328,6 +525,7 @@ el('cancel').onclick=()=>fishing.cancel()
 const cast=el('cast')
 cast.onpointerdown=e=>{
   if(paused||e.button!==0)return
+  if(fishing.hasHookedFish){equip();return}
   cast.setPointerCapture(e.pointerId)
   fishing.input(true,state)
 }
@@ -335,6 +533,7 @@ cast.onpointerup=()=>{if(!paused)fishing.input(false,state)}
 cast.onpointercancel=()=>fishing.release()
 cast.onclick=e=>{
   if(!e.detail&&!paused){
+    if(fishing.hasHookedFish){equip();return}
     fishing.input(true,state)
     fishing.input(false,state)
   }
@@ -486,6 +685,10 @@ selector.onchange=()=>{
   if(menu.getState()==='menu'||overlaps(true))returnToPort()
   else foam.reset()
   mountVessel()
+  boat.position.set(state.x,0,state.z)
+  boat.rotation.set(0,-state.yaw,0,'YXZ')
+  boat.updateMatrixWorld()
+  physics.rebuildVesselColliders(spec)
   skySystem.setVessel(spec)
   heave=trim=heel=orbit=tilt=0
   zoom=1
@@ -582,11 +785,19 @@ function pose(dt){
     driveCamera(visualSpeed,dt)
   }
   if(player.active&&!paused){
+    const wasOnDeck=player.deck
     player.update(dt,t,camera,false,fishing.active)
+    if(wasOnDeck&&!player.deck)cancelThrowCharge()
     if(fishing.active&&!player.fishingDeck)fishing.toggle(false)
-    fishing.update(dt,t,state,camera)
-    hand.update(dt,t,camera,player.stride,player.active&&!fishing.active&&!paused&&player.cameraMode===0&&!player.wet)
-    const hideRod=!player.canFish,hideJump=hudElement.dataset.location==='tower'
+    const turn=player.yaw-(prevCamYaw??player.yaw)
+    const inertia={dYaw:Math.atan2(Math.sin(turn),Math.cos(turn)),
+      dPitch:player.pitch-(prevCamPitch??player.pitch),...player.getVelocity()}
+    prevCamYaw=player.yaw
+    prevCamPitch=player.pitch
+    fishing.update(dt,t,state,camera,inertia)
+    const handVisible=!fishing.active&&hudElement.dataset.camera==='fp'
+    hand.update(dt,t,camera,player.stride,handVisible,inertia)
+    const hideRod=!player.canFish&&!fishing.active,hideJump=hudElement.dataset.location==='tower'
     if(rodButton.hidden!==hideRod)rodButton.hidden=hideRod
     if(jumpBtn.hidden!==hideJump)jumpBtn.hidden=hideJump
   }
@@ -868,14 +1079,21 @@ window.addEventListener('keydown',e=>{
     e.preventDefault()
     keys.add(key)
   }
-  if(key==='KeyQ'&&fishing.active&&!paused){
+  if(key==='KeyQ'&&player.active&&!paused){
     e.preventDefault()
-    if(!e.repeat)fishing.input(true,state)
+    if(!e.repeat){
+      if(fishing.active)fishing.input(true,state)
+      else startThrowCharge()
+    }
     return
   }
   if(player.active&&!paused&&(e.code==='Digit1'||e.code==='Digit2'||e.code==='Digit3'||e.code==='Digit4')){
     e.preventDefault()
-    if(!e.repeat&&hotbar.handleNumberKey(Number(e.code[5])-1))stepSound('slot',.6)
+    if(!e.repeat){
+      const idx=Number(e.code[5])-1
+      if(looseHeld)storeLoose(idx)
+      else if(hotbar.handleNumberKey(idx))stepSound('slot',.6)
+    }
     return
   }
   if(player.active&&!paused&&e.code==='Tab'){
@@ -892,12 +1110,11 @@ window.addEventListener('keydown',e=>{
   else if(key==='KeyM')overlay(mapOpen?null:'map')
   else if(paused)return
   else if(key==='KeyI'&&player.active)inventory()
-  else if(key==='KeyQ'&&player.active&&!fishing.active&&hotbar.getActiveItem())hotbar.dropSelected()
   else if(key==='KeyE')switchDeck()
   else if(key==='KeyF')equip()
   else if(key==='KeyX'&&player.active)player.toggleCrouch()
   else if(key==='KeyR'&&fishing.active)fishing.cancel()
-  else if(key==='KeyR'&&player.active&&hotbar.getActiveItem()?.category==='grocery')hotbar.consumeSelected()
+  else if(key==='KeyR'&&player.active)consumeHeld()
   else if(key==='KeyC')changeCamera()
   else if(key==='KeyB')skySystem.cycleMode()
   else if(key==='KeyT')changeLight()
@@ -909,9 +1126,19 @@ window.addEventListener('keyup',e=>{
   keys.delete(e.code)
   keys.delete(arrows[e.code]||e.code)
   if(e.code==='Space'&&player.active)player.releaseJump()
-  if(e.code==='KeyQ'&&fishing.active&&!paused)fishing.input(false,state)
+  if(e.code==='KeyQ'){
+    if(fishing.active&&!paused)fishing.input(false,state)
+    else releaseThrowCharge()
+  }
 })
-window.addEventListener('blur',()=>{keys.clear();drag=null;player.releaseJump();fishing.release()})
+window.addEventListener('blur',()=>{
+  keys.clear()
+  drag=null
+  player.releaseJump()
+  fishing.release()
+  cancelThrowCharge()
+  prevCamYaw=prevCamPitch=null
+})
 document.addEventListener('visibilitychange',()=>{if(!paused&&document.hidden && (player.active||Math.abs(state.v)>.1))overlay('pause')})
 for(const button of document.querySelectorAll('[data-key]')){
   button.onpointerdown=e=>{
@@ -939,10 +1166,7 @@ canvas.onpointerdown=e=>{
       fishing.input(true,state)
       return
     }
-    if(document.pointerLockElement===canvas&&hotbar.getActiveItem()?.category==='grocery'){
-      hotbar.consumeSelected()
-      return
-    }
+    if(document.pointerLockElement===canvas&&consumeHeld())return
     if(canvas.requestPointerLock && document.pointerLockElement!==canvas){
       const fallback=()=>toast('Sürükleyerek veya ok tuşlarıyla bak')
       try{canvas.requestPointerLock()?.catch(fallback)}catch{fallback()}
@@ -1040,9 +1264,15 @@ function advance(dt){
       const scale=dt*650
       player.look((keys.has('ArrowRight')-keys.has('ArrowLeft'))*scale,(keys.has('ArrowDown')-keys.has('ArrowUp'))*scale)
     }
+    if(throwCharging){
+      throwCharge=Math.min(1,throwCharge+dt/THROW_CHARGE_TIME)
+      updateThrowMeter()
+    }
   }
   pose(dt)
   if(!paused){
+    physics.step(dt,h=>worldItems.substep(h,t))
+    worldItems.syncVisuals(dt,t)
     shark.update(dt,t,false)
     if(player.active&&player.wet)dryTime=0
     else if(hp<maxHp){
@@ -1078,7 +1308,33 @@ window.__PRUVA_DEBUG__=Object.freeze({
   hotbarApi:Object.freeze({
     select:hotbar.select,addItem:hotbar.addItem,consumeSelected:hotbar.consumeSelected,
     dropSelected:hotbar.dropSelected,toggleBackpack:hotbar.toggleBackpack,
-    handleNumberKey:hotbar.handleNumberKey
+    handleNumberKey:hotbar.handleNumberKey,
+    putIntoSlot:hotbar.putIntoSlot,popSelectedOne:hotbar.popSelectedOne,
+    inspectFish:hotbar.inspectFish,countFish:hotbar.countFish
+  }),
+  physics:Object.freeze({
+    getStats:()=>physics.getStats(),
+    getWorldItems:()=>worldItems.getDebugItems(),
+    getLooseHeld:()=>looseHeld?{...looseHeld}:null,
+    spawnItem:opts=>worldItems.spawnItem(opts),
+    setModes:m=>applyPhysicsModes(m),
+    getModes:()=>({...physicsModes}),
+    fishingPhase:()=>fishing.phase,
+    hasHookedFish:()=>fishing.hasHookedFish,
+    debugCatch(idx,w){
+      if(!fishing.active&&player.canFish)equip()
+      return fishing.debugCatch(idx,w)
+    },
+    releaseHookedFish:()=>fishing.releaseHookedFish(),
+    pickupItemByUid(uid){
+      const item=takeWorldItem(uid)
+      if(item==='blocked')return null
+      beep(580,920,.08)
+      return item
+    },
+    startThrowCharge,releaseThrowCharge,
+    getSellPreview:()=>fishSellProvider.inspect(),
+    sellFishAtCounter:()=>fishSellProvider.sell()
   }),
   getCamera:()=>({...camera.position,fov:camera.fov}),
   wakeTrail:foam.trail.getDebugInfo,getVillagers:()=>({miller:environment.villagers.millerInfo()}),

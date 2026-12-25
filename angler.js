@@ -1,5 +1,6 @@
 import * as T from 'three'
 import {kit,V} from './mesh.js'
+import {createViewInertia} from './handItem.js'
 
 const navy=0x112535,ivory=0xfdf5ce
 const brass=0x899496,carbon=0x18293a,metal=0x91a9b7,teal=0x843e28
@@ -66,21 +67,25 @@ export function rodView(){
   line.frustumCulled=false
   grip.add(line)
   const up=V(0,1,0),a=V(),delta=V(),tip=V()
-  function pose(dt,t,cam,stride,angle,bend,winding){
+  const sway=createViewInertia()
+  function pose(dt,t,cam,stride,angle,bend,winding,inertia){
     const aspect=cam.aspect
     lens.aspect=aspect
     lens.fov=cam.fov
     lens.updateProjectionMatrix()
     const width=Math.min(1,aspect*.84)
-    grip.position.set(.316*width+.014*stride,-.225+.007*Math.sin(2*t)+.018*Math.abs(stride),-.474)
-    grip.rotation.set(angle,.074*width,-.13+.02*stride,'YXZ')
+    sway.update(dt,cam,1.18,inertia)
+    const {posOff,rotOff}=sway
+    grip.position.set(.316*width+.014*stride,-.225+.007*Math.sin(2*t)+.018*Math.abs(stride),-.474).addScaledVector(posOff,.8)
+    grip.rotation.set(angle+.42*rotOff.x,.074*width+.45*rotOff.y,-.13+.02*stride+.6*rotOff.z,'YXZ')
+    bend+=.12*Math.abs(rotOff.y)-.24*rotOff.x
     if(winding)crank.rotation.x-=dt*14
     a.set(0,0,-.223)
     linePoints.setXYZ(0,-.023,-.113,-.28)
     linePoints.setXYZ(1,0,-.032,-.249)
     for(let i=0;i<pieces.length;i++){
       const u=(i+1)/pieces.length
-      tip.set(.013*Math.sin(u*Math.PI),-bend*u*u*1.21,-.223-2.12*u+bend*u*u*.46)
+      tip.set(.013*Math.sin(u*Math.PI)+posOff.x*u*u,-bend*u*u*1.21,-.223-2.12*u+bend*u*u*.46)
       const seg=pieces[i]
       delta.subVectors(tip,a)
       seg.position.copy(a)
@@ -100,6 +105,6 @@ export function rodView(){
     renderer.render(rig,lens)
     renderer.autoClear=true
   }
-  return {pose,draw}
+  return {pose,draw,setPhysicsMode:sway.setPhysicsMode}
 }
 

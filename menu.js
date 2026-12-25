@@ -117,7 +117,7 @@ export function createMenu(opts = {}) {
     const on = audioBtn.getAttribute('aria-pressed') === 'true'
     startAudio.setAttribute('aria-pressed', String(on))
     startAudio.setAttribute('aria-label', on ? 'Sesi kapat' : 'Sesi aç')
-    if (startAudioLabel) startAudioLabel.textContent = on ? 'Ses Açık' : 'Ses Kapalı'
+    if (startAudioLabel) startAudioLabel.textContent = on ? 'Açık' : 'Kapalı'
     if (startSoundIcon) {
       startSoundIcon.setAttribute('d', on ? 'M16 8q4 4 0 8M19 5q7 7 0 14' : 'm16 10 5 5m0-5-5 5')
     }
@@ -169,6 +169,15 @@ export function createMenu(opts = {}) {
     syncVesselPills()
     syncAudioToggle()
     setState('menu')
+    // game-ui-ux: always focus primary action when screen opens
+    const focusPlay = () => {
+      if (!disposed && state === 'menu' && !settingsOpen && startMenu && !startMenu.inert) {
+        try { startPlay?.focus?.({ preventScroll: true }) } catch {}
+      }
+    }
+    focusPlay()
+    globalThis.requestAnimationFrame?.(focusPlay)
+    setTimeout(focusPlay, 80)
   }
 
   function ready() {
@@ -197,6 +206,10 @@ export function createMenu(opts = {}) {
       setState('paused')
     }
     opts.onOpenSettings?.(openedFromMenu)
+    try {
+      const activeTab = tabButtons.find(b => b.getAttribute('aria-selected') === 'true') || resumeBtn
+      activeTab?.focus?.({ preventScroll: true })
+    } catch {}
   }
 
   function closeSettings() {
@@ -216,6 +229,15 @@ export function createMenu(opts = {}) {
       syncSurfaces()
     }
     if (wasOpen) opts.onCloseSettings?.(wasFromMenu)
+    if (wasFromMenu && startSettings) {
+      const restoreFocus = () => {
+        if (!disposed && state === 'menu' && !settingsOpen && startMenu && !startMenu.inert) {
+          try { startSettings.focus?.({ preventScroll: true }) } catch {}
+        }
+      }
+      restoreFocus()
+      globalThis.requestAnimationFrame?.(restoreFocus)
+    }
   }
 
   function onPlay(cb) {
@@ -256,12 +278,22 @@ export function createMenu(opts = {}) {
     }
   })
 
+  const startCommands = [startPlay, startSettings, startAudio].filter(Boolean)
   listen(globalThis.window, 'keydown', event => {
     if (disposed || event.defaultPrevented) return
     if (event.key === 'Escape' && openedFromMenu && settingsOpen) {
       event.preventDefault()
       event.stopImmediatePropagation()
       closeSettings()
+      return
+    }
+    // game-ui-ux: ArrowUp / ArrowDown navigation on Start Menu
+    if (state === 'menu' && !settingsOpen && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+      event.preventDefault()
+      const current = startCommands.indexOf(doc?.activeElement)
+      const dir = event.key === 'ArrowDown' ? 1 : -1
+      const next = current < 0 ? 0 : (current + dir + startCommands.length) % startCommands.length
+      startCommands[next]?.focus?.()
     }
   }, true)
 

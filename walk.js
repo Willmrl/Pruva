@@ -17,12 +17,21 @@ function wrapAngle(a){
   return Math.atan2(Math.sin(a),Math.cos(a))
 }
 
-export function explorer(scene,boat,state,keys,beep,stepSound,{isNearMiller,onTalkMiller}={}){
+export function explorer(scene,boat,state,keys,beep,stepSound,{
+  isNearMiller,onTalkMiller,aimWorldItem,takeWorldItem,isHooked
+}={}){
   const walker=createWalker(scene)
   const placeLabel=el('place'),deckButton=el('deck'),returnLabel=el('returnLabel')
   const status=el('hud').dataset
   const feet=V()
-  let floor=1.55,product=null
+  const reticle=el('reticle')
+  let floor=1.55,product=null,worldItem=null
+  function clearTarget(){
+    product=worldItem=null
+    boat.userData.shop?.aim(null)
+    aimWorldItem?.(null)
+    reticle.classList.remove('target')
+  }
   const shipPosition=()=>local(feet.x,feet.z)
   function atHelm(){
     const {x,z}=shipPosition()
@@ -117,8 +126,7 @@ export function explorer(scene,boat,state,keys,beep,stepSound,{isNearMiller,onTa
 
   function embark(){
     floor=state.spec.deckY
-    product=null
-    boat.userData.shop?.aim(null)
+    clearTarget()
     wetTime=jolt=0
     nearTower=null
     active=deck=grounded=true
@@ -163,13 +171,13 @@ export function explorer(scene,boat,state,keys,beep,stepSound,{isNearMiller,onTa
   const canTalk=()=>grounded&&!tower&&!wet&&onTalkMiller&&isNearMiller?.(feet,3.2)
   function interaction(){
     if(!active)return 'Güverteye in'
-    if(deck && state.spec.platform){
-      if(product)return product+' al'
-      if(!atHelm())return ''
-    }
+    if(deck&&state.spec.platform&&product)return product+' al'
+    if(worldItem)return worldItem.label||worldItem.name+' al'
+    if(deck&&state.spec.platform&&!atHelm())return ''
     if(deck)return 'Dümene dön'
     if(tower)return 'Fenerden in'
-    if(grounded&&service(feet))return service(feet)
+    const offer=grounded&&service(feet)
+    if(offer)return offer
     const door=grounded&&!deck&&!tower?nearbyDoor(feet):null
     if(door)return door.open?'Kapıyı kapat':'Kapıyı aç'
     if(canTalk())return 'Konuş'
@@ -180,10 +188,16 @@ export function explorer(scene,boat,state,keys,beep,stepSound,{isNearMiller,onTa
 
   function use(){
     if(!active){embark();return}
-    if(deck && product){
-      boat.userData.shop.take()
-      product=null
-      beep(610,970,.085)
+    if((deck&&product)||worldItem){
+      if(isHooked?.()){
+        toast('Önce F ile balığı kancadan bırak')
+        return 'inline'
+      }
+      const result=deck&&product?boat.userData.shop.take():takeWorldItem?.(worldItem.uid)
+      if(result!=='blocked'){
+        clearTarget()
+        beep(580,920,.08)
+      }
       return 'inline'
     }
     if(deck){active=deck=false;wetTime=jolt=0;walker.hide();return}
@@ -898,6 +912,8 @@ export function explorer(scene,boat,state,keys,beep,stepSound,{isNearMiller,onTa
 
     // Update HUD labels & semantic state attributes
     product=boat.userData.shop?.aim(onboard&&floor===1.55&&rel.z<9&&grounded?camera:null)
+    worldItem=aimWorldItem?.(active&&!tower&&!product?camera:null)??null
+    reticle.classList.toggle('target',!!(product||worldItem))
     const place=onboard?deckArea(rel.x,rel.z,floor):deck?'Kıç güvertesi':tower?'Fener balkonu':wet?'Yüzme':wading?nearest+' · Sığ su':nearest
     const range=Math.round(aboard())
     const title=deck?place:place+' · Tekne '+range+' m'
@@ -927,6 +943,8 @@ export function explorer(scene,boat,state,keys,beep,stepSound,{isNearMiller,onTa
     get crouching(){return crouch},
     get cameraMode(){return camMode},
     get yaw(){return yaw},
+    get pitch(){return pitch},
+    getVelocity:()=>({vx,vy:vertical,vz}),
     get view(){return view},
     get stride(){return Math.sin(stridePhase)*Math.min(speed,6)/6},
     get grounded(){return grounded},
@@ -940,6 +958,7 @@ export function explorer(scene,boat,state,keys,beep,stepSound,{isNearMiller,onTa
     zoomCamera,
     focusWater:()=>{pitch=clamp(pitch,-.39,-.14)},
     reset(){
+      clearTarget()
       wetTime=jolt=0
       active=deck=wet=wading=crouch=false
       mantle=tower=nearTower=null

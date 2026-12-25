@@ -1,6 +1,7 @@
 import ship from './models/market-ship.json'
 import {species,createFish,portrait} from './fish.js'
 import {el,toast} from './hud.js'
+import {fishValue} from './market.js'
 
 const STORAGE_KEY='pruva.hotbar.v1'
 const SLOTS=4
@@ -246,7 +247,7 @@ function getIconUrl(id){
   if(id==='rod'){
     drawRodIcon(ctx)
   }else if(id.startsWith('grocery:')){
-    drawGroceryIcon(ctx,id.slice(8))
+    drawGroceryIcon(ctx,itemMeta(id).code)
   }else if(id.startsWith('fish:')){
     const p=getFishPortrait(Number(id.slice(5)))
     if(p){
@@ -266,14 +267,14 @@ function getIconUrl(id){
 }
 
 export function itemMeta(id){
-  if(!id)return null
+  if(typeof id!=='string')return null
   if(id==='rod'){
     return {id,name:'Olta',category:'tool',locked:true,heal:0,verb:''}
   }
   if(id.startsWith('grocery:')){
-    const code=id.slice(8)
+    const code=id==='grocery:bread'?'loaf':id.slice(8)
     const entry=ship.products[code]
-    if(!entry)return null
+    if(!Array.isArray(entry))return null
     const [name,kind,color]=entry
     const drink=kind==='bottle'||code==='orange'||code==='cherry'||code==='milk'||code==='ayran'||code==='tea'||code==='cocoa'
     const heal=drink?15:kind==='fruit'?20:25
@@ -282,19 +283,46 @@ export function itemMeta(id){
   if(id.startsWith('fish:')){
     const idx=Number(id.slice(5))
     const type=species[idx]
-    if(!type)return null
+    if(!type||id!=='fish:'+idx)return null
     return {id,speciesIndex:idx,name:type.name,category:'fish',locked:false,heal:0,verb:''}
   }
   return null
 }
 
+// Slots and bag stacks share the same order. The last weight is the fish in hand.
+function makeEntry(id,count,weights){
+  const meta=itemMeta(id)
+  if(!meta||!Number.isSafeInteger(count)||count<1)return null
+  const entry={id,count}
+  if(meta.category==='fish'){
+    const type=species[meta.speciesIndex],mid=(type.min+type.max)/2
+    entry.weights=Array.from({length:count},(_,i)=>Number.isFinite(weights?.[i])?weights[i]:mid)
+  }else if(meta.category==='grocery'&&Array.isArray(weights)&&weights.some(Number.isFinite)){
+    entry.weights=Array.from({length:count},(_,i)=>Number.isFinite(weights[i])?weights[i]:null)
+  }
+  return entry
+}
+function copyEntry(entry){
+  if(!entry)return null
+  return entry.weights?{...entry,weights:entry.weights.slice()}:{...entry}
+}
+function mergeStack(stack,entry){
+  if(stack.weights||entry.weights){
+    const from=entry.weights??Array(entry.count).fill(null)
+    stack.weights=(stack.weights??Array(stack.count).fill(null)).concat(from)
+  }
+  stack.count+=entry.count
+}
+const isFish=entry=>entry?.id.startsWith('fish:')
+
 export function createHotbar(opts={}){
-  const {onEquipChange,onConsume,onDrop,initialGroceries}=opts
+  const {onEquipChange,onConsume,onDrop,initialGroceries,onLooseSlot}=opts
   let slots=[{id:'rod',count:1},null,null,null]
   let bag=[]
   let selected=-1
   let hoveredBagId=null
   let dragSource=null
+  let looseHint=null
 
   function normalize(){
     // Ensure Olta always exists once somewhere (default Slot 1)
@@ -334,8 +362,9 @@ export function createHotbar(opts={}){
     try{
       const saved=JSON.parse(localStorage.getItem(STORAGE_KEY))
       if(saved&&Array.isArray(saved.slots)&&saved.slots.length===SLOTS){
-        slots=saved.slots.map(s=>s&&typeof s.id==='string'&&Number.isInteger(s.count)&&s.count>0?{id:s.id,count:s.count}:null)
-        bag=Array.isArray(saved.bag)?saved.bag.filter(b=>b&&typeof b.id==='string'&&Number.isInteger(b.count)&&b.count>0).map(b=>({id:b.id,count:b.count})):[]
+        const restore=s=>s&&makeEntry(s.id,s.count,s.weights)
+        slots=saved.slots.map(restore)
+        bag=Array.isArray(saved.bag)?saved.bag.map(restore).filter(Boolean):[]
         restored=true
       }
     }catch{}
@@ -345,6 +374,8 @@ export function createHotbar(opts={}){
       }
     }
     normalize()
+    // Finish the legacy grocery migration before any free-hand pickups.
+    save()
   }
 
   function save(){
@@ -353,22 +384,21 @@ export function createHotbar(opts={}){
     }catch{}
   }
 
-  function addItemInternal(id,amount=1){
-    if(!itemMeta(id)||amount<=0)return false
-    for(const s of slots){
-      if(s&&s.id===id){s.count+=amount;return true}
-    }
-    for(const b of bag){
-      if(b.id===id){b.count+=amount;return true}
-    }
-    for(let i=0;i<SLOTS;i++){
-      if(!slots[i]){
-        slots[i]={id,count:amount}
-        return true
-      }
-    }
-    bag.push({id,count:amount})
+  function addItemInternal(id,amount=1,weight){
+    const entry=makeEntry(id,amount,Array.isArray(weight)?weight:[weight])
+    if(!entry||id==='rod')return false
+    const stack=slots.find(s=>s?.id===id)??bag.find(b=>b.id===id)
+    const free=slots.indexOf(null)
+    if(stack)mergeStack(stack,entry)
+    else if(free>=0)slots[free]=entry
+    else bag.push(entry)
     return true
+  }
+
+  function putInBag(entry,index=bag.length){
+    const existing=bag.find(b=>b.id===entry.id)
+    if(existing)mergeStack(existing,entry)
+    else bag.splice(index,0,entry)
   }
 
   function findSlotById(id){
@@ -383,7 +413,7 @@ export function createHotbar(opts={}){
     const entry=getActiveEntry()
     if(!entry)return null
     const meta=itemMeta(entry.id)
-    return meta?{...meta,count:entry.count,slot:selected}:null
+    return meta?{...meta,count:entry.count,slot:selected,weight:entry.weights?.at(-1)??null}:null
   }
 
   function notifyEquip(){
@@ -391,7 +421,8 @@ export function createHotbar(opts={}){
   }
 
   function select(index,{toggle=true,silent=false}={}){
-    if(index<-1||index>=SLOTS)return false
+    if(!Number.isInteger(index)||index<-1||index>=SLOTS)return false
+    if(index>=0&&looseHint&&onLooseSlot)return onLooseSlot(index)
     const next=toggle&&selected===index&&index>=0?-1:index
     if(next===selected){
       if(!silent)render()
@@ -424,12 +455,37 @@ export function createHotbar(opts={}){
     select(next,{toggle:false})
   }
 
-  function addItem(id,amount=1){
-    if(!addItemInternal(id,amount))return false
+  function addItem(id,amount=1,weight){
+    if(!addItemInternal(id,amount,weight))return false
     normalize()
     save()
     render()
+    if(getActiveEntry()?.id===id)notifyEquip()
     return true
+  }
+
+  function putIntoSlot(slot,item){
+    const meta=itemMeta(item?.id)
+    if(!Number.isInteger(slot)||slot<0||slot>=SLOTS||!meta||meta.locked)return {action:'invalid'}
+    const existing=slots[slot]
+    if(existing?.id==='rod')return {action:'locked',slot}
+    slots[slot]=makeEntry(item.id,1,[item.weight])
+    const wasSelected=selected>=0
+    selected=-1
+    let result={action:'placed',slot}
+    if(existing){
+      const displaced=itemMeta(existing.id)
+      if(existing.count===1){
+        result={action:'swapped_to_hand',slot,displaced:{...displaced,weight:existing.weights?.[0]??null}}
+      }else{
+        putInBag(existing)
+        result={action:'swapped_to_bag',slot,displaced:{id:existing.id,name:displaced.name,count:existing.count}}
+      }
+    }
+    save()
+    render()
+    if(wasSelected)notifyEquip()
+    return result
   }
 
   function swapSlots(from,to){
@@ -451,7 +507,7 @@ export function createHotbar(opts={}){
     const picked=bag.splice(bi,1)[0]
     const displaced=slots[slotIndex]
     slots[slotIndex]=picked
-    if(displaced)bag.splice(bi,0,displaced)
+    if(displaced)putInBag(displaced,bi)
     save()
     render()
     if(selected===slotIndex)notifyEquip()
@@ -463,64 +519,66 @@ export function createHotbar(opts={}){
     const entry=slots[slotIndex]
     if(!entry||entry.id==='rod')return false
     slots[slotIndex]=null
-    const existing=bag.find(b=>b.id===entry.id)
-    if(existing)existing.count+=entry.count
-    else bag.push(entry)
+    putInBag(entry)
     save()
     render()
     if(selected===slotIndex)notifyEquip()
     return true
   }
 
-  function consumeSelected(){
+  function popSelectedOne(){
     const entry=getActiveEntry()
     if(!entry)return null
     const meta=itemMeta(entry.id)
-    if(!meta||meta.category!=='grocery')return null
-    entry.count--
-    if(entry.count<=0)slots[selected]=null
+    if(!meta||meta.locked)return null
+    const weight=entry.weights?.pop()??null
+    if(--entry.count===0)slots[selected]=null
     save()
     render()
+    if(!slots[selected]||entry.weights)notifyEquip()
+    return {id:entry.id,meta,weight}
+  }
+
+  function consumeSelected(){
+    if(getActiveItem()?.category!=='grocery')return null
+    const {meta}=popSelectedOne()
     onConsume?.(meta)
-    if(!slots[selected])notifyEquip()
     return meta
   }
 
   function dropSelected(){
-    const entry=getActiveEntry()
-    if(!entry)return null
-    const meta=itemMeta(entry.id)
-    if(!meta)return null
-    if(meta.locked){
+    if(getActiveItem()?.locked){
       toast('Olta bırakılamaz')
       return null
     }
-    entry.count--
-    if(entry.count<=0)slots[selected]=null
-    save()
-    render()
+    const item=popSelectedOne()
+    if(!item)return null
+    const meta={...item.meta,weight:item.weight}
     onDrop?.(meta)
-    if(!slots[selected])notifyEquip()
     return meta
   }
 
-  function clearFish(){
-    let changed=false
-    for(let i=0;i<SLOTS;i++){
-      if(slots[i]?.id.startsWith('fish:')){
-        slots[i]=null
-        changed=true
-        if(selected===i)notifyEquip()
-      }
+  function inspectFish(){
+    const weights=[...slots,...bag].filter(isFish).flatMap(entry=>entry.weights)
+    return {count:weights.length,weights,totalValue:weights.reduce((sum,w)=>sum+fishValue(w),0)}
+  }
+
+  function removeAllFish(){
+    const removed=[]
+    const clearActive=isFish(getActiveEntry())
+    function remove(entry){
+      if(!isFish(entry))return entry
+      for(const weight of entry.weights)removed.push({id:entry.id,weight})
+      return null
     }
-    const before=bag.length
-    bag=bag.filter(b=>!b.id.startsWith('fish:'))
-    if(bag.length!==before)changed=true
-    if(changed){
+    slots=slots.map(remove)
+    bag=bag.map(remove).filter(Boolean)
+    if(removed.length){
       save()
       render()
+      if(clearActive)notifyEquip()
     }
-    return changed
+    return removed
   }
 
   function totalCount(){
@@ -710,19 +768,24 @@ export function createHotbar(opts={}){
         refs.name.textContent=''
       }
     }
-    if(hint){
-      const active=getActiveItem()
-      if(active&&active.category==='grocery'){
-        hint.innerHTML=`<span><kbd>Sol Tık</kbd>/<kbd>R</kbd> ${active.verb==='içtin'?'İç':'Ye'} (+${active.heal} Can)</span><span><kbd>Q</kbd> Bırak</span>`
-        hint.hidden=false
-      }else if(active&&active.category==='fish'){
-        hint.innerHTML=`<span>Balıkçıda <kbd>E</kbd> ile sat</span><span><kbd>Q</kbd> Bırak</span>`
-        hint.hidden=false
-      }else{
-        hint.hidden=true
-      }
-    }
+    setLooseHint(looseHint)
     renderBackpack()
+  }
+
+  function setLooseHint(item){
+    looseHint=item
+    if(!hint)return
+    const active=item||getActiveItem()
+    hint.hidden=!active||active.locked
+    if(hint.hidden)return
+    const parts=[]
+    if(active.category==='grocery'){
+      parts.push(`<kbd>Sol Tık</kbd>/<kbd>R</kbd> ${active.verb==='içtin'?'İç':'Ye'} (+${active.heal} Can)`)
+    }
+    if(item)parts.push('<kbd>1–4</kbd> Yuvaya koy')
+    parts.push('<kbd>Q</kbd> Bırak / Tut Fırlat')
+    if(active.category==='fish')parts.push('Balıkçıda <kbd>E</kbd> sat')
+    hint.innerHTML=parts.map(part=>`<span>${part}</span>`).join(' · ')
   }
 
   function toggleBackpack(open){
@@ -780,21 +843,23 @@ export function createHotbar(opts={}){
     cycle,
     handleNumberKey,
     addItem,
+    putIntoSlot,popSelectedOne,setLooseHint,inspectFish,removeAllFish,
+    countFish:()=>inspectFish().count,
     consumeSelected,
     dropSelected,
-    clearFish,
+    clearFish:()=>removeAllFish().length>0,
     swapSlots,
     assignFromBag,
     toggleBackpack,
     getActiveItem,
     getSelected:()=>selected,
-    getSlots:()=>slots.map(s=>s?{...s}:null),
-    getBag:()=>bag.map(b=>({...b})),
+    getSlots:()=>slots.map(copyEntry),
+    getBag:()=>bag.map(copyEntry),
     getState:()=>({
       selected,
       active:getActiveItem(),
-      slots:slots.map(s=>s?{...s,name:itemMeta(s.id)?.name}:null),
-      bag:bag.map(b=>({...b,name:itemMeta(b.id)?.name})),
+      slots:slots.map(s=>s?{...copyEntry(s),name:itemMeta(s.id)?.name}:null),
+      bag:bag.map(b=>({...copyEntry(b),name:itemMeta(b.id)?.name})),
       backpackOpen:packPanel?!packPanel.hidden:false
     })
   }

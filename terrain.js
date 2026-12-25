@@ -5,6 +5,11 @@ import {mergeVertices} from 'three/addons/utils/BufferGeometryUtils.js'
 // Use the same triangles for rendering and grounding the player. Each cell only
 // holds faces crossing its footprint, including overlaps between nearby islands.
 const cells=new Map()
+// Record geometry separately from the player grid, which pads obstacles by RP.
+const terrainVerts=[],physicsPlatforms=[],physicsSolids=[],physicsRocks=[],physicsShapes=[]
+export function getPhysicsWorldData(){
+  return {terrainVerts,platforms:physicsPlatforms,solids:physicsSolids,rocks:physicsRocks,shapes:physicsShapes}
+}
 // The playable sea spans more than 1024 five-metre cells.
 const cellId=(x,z)=>x+8192*z
 const key=(x,z)=>cellId(Math.floor(x/5),Math.floor(z/5))
@@ -22,6 +27,7 @@ function register(x0,z0,x1,z1,entry){
 export function terrainFace(ground,a,b,c,color){
   const d=(b.z-c.z)*(a.x-c.x)+(c.x-b.x)*(a.z-c.z)
   if(Math.abs(d)<.000001)return
+  terrainVerts.push(a.x,a.y,a.z,b.x,b.y,b.z,c.x,c.y,c.z)
   ground.tri(a,b,c,color)
   const kind=sandColors.has(color)?'sand':stoneColors.has(color)?'stone':'grass'
   register(Math.min(a.x,b.x,c.x),Math.min(a.z,b.z,c.z),Math.max(a.x,b.x,c.x),Math.max(a.z,b.z,c.z),
@@ -32,6 +38,7 @@ export function terrainFace(ground,a,b,c,color){
     }})
 }
 export function platform(x,z,w,d,y,kind='stone'){
+  physicsPlatforms.push({x,z,w,d,y,kind})
   register(x-w/2,z-d/2,x+w/2,z+d/2,{kind,platform:true,sample(px,pz){
     return Math.abs(px-x)<=w/2&&Math.abs(pz-z)<=d/2?y:-10
   }})
@@ -42,6 +49,7 @@ const RP=.30,R_FOOT=.27,PAD=RP+.05
 export function solid(x,z,width,depth,bottom,top,round=false,kind='stone',walkable=round||Math.min(width,depth)>=.4){
   const w=width*.5+RP,d=depth*.5+RP
   const entry={x,z,w,d,bottom,top,round,kind,walkable,enabled:true}
+  physicsSolids.push({entry,x,z,width,depth,bottom,top,round,kind})
   register(x-w,z-d,x+w,z+d,entry)
   return entry
 }
@@ -70,17 +78,21 @@ export function canopyDensity(x,z,r=14){
 }
 function clampVal(v,lo,hi){return Math.max(lo,Math.min(hi,v))}
 export function solidCyl(x,z,r,y0,y1,kind='wood'){
+  physicsShapes.push({x,z,r,y0,y1,kind})
   const ext=r+PAD
   register(x-ext,z-ext,x+ext,z+ext,{shape:'cyl',x,z,r,y0,y1,kind})
 }
 export function solidCone(x,z,r,y0,y1,kind='grass'){
+  physicsShapes.push({type:'cone',x,z,r,y0,y1,kind})
   const ext=r+PAD
   register(x-ext,z-ext,x+ext,z+ext,{shape:'cone',x,z,r,y0,y1,kind})
 }
 export function solidEllipsoid(x,cy,z,rx,ry,rz,kind='grass'){
+  physicsShapes.push({type:'ellipsoid',x,cy,z,rx,ry,rz,kind})
   register(x-rx-PAD,z-rz-PAD,x+rx+PAD,z+rz+PAD,{shape:'ellipsoid',x,cy,z,rx,ry,rz,kind})
 }
 export function solidCapsule(ax,ay,az,bx,by,bz,r,kind='wood'){
+  physicsShapes.push({type:'capsule',ax,ay,az,bx,by,bz,r,kind})
   const dx=bx-ax,dy=by-ay,dz=bz-az
   const horizLen2=dx*dx+dz*dz
   const y0=Math.min(ay,by)-r,y1=Math.max(ay,by)+r
@@ -116,6 +128,7 @@ export function solidRock(x,y,z,sx,sy,sz,rx=0,ry=0,rz=0,kind='stone'){
   }
   const o={shape:'tris',kind,enabled:true,vertices,tris,
     minX:lo.x,minY:lo.y,minZ:lo.z,maxX:hi.x,maxY:hi.y,maxZ:hi.z}
+  physicsRocks.push({entry:o,verts:rockMesh.attributes.position.array.slice(),indices:new Uint32Array(rockIndices),kind})
   register(lo.x-PAD,lo.z-PAD,hi.x+PAD,hi.z+PAD,o)
   return o
 }

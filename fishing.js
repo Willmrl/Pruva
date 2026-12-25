@@ -5,6 +5,7 @@ import {obstacles} from './world.js'
 import {surfaceAt} from './terrain.js'
 import {el,toast} from './hud.js'
 import {rodView} from './angler.js'
+import {buildFishMesh} from './handItem.js'
 
 import {species,createFish,portrait,rollFish} from './fish.js'
 const {clamp,damp}=T.MathUtils
@@ -52,7 +53,7 @@ function recordBook(fish){
 }
 
 export function setupFishing(scene,player,keys,beep,hooks={}){
-  const {onCatch,onToggle}=hooks
+  const {onRecordCatch,onReleaseFish,onToggle}=hooks
   const rod=rodView()
   const gear=new T.Group()
   scene.add(gear)
@@ -102,9 +103,13 @@ export function setupFishing(scene,player,keys,beep,hooks={}){
   let title='',pulling=false,lastTick=0
   const target=V(),launch=V(),end=V(),origin=V(),forward=V(),side=V(),tip=V()
   const eye=V()
+  const hookPos=V(),hookVel=V(),previousTip=V(),anchor=V(),anchorVel=V(),towardTip=V()
+  const fishAxis=V(1,0,0),ropeLength=.85
+  let fishMesh=null,lastCamera=null
   const meter=el('meter')
   const hint=el('fishHint'),castText=el('castText'),fill=el('fill'),panel=el('fishing')
   const cancel=el('cancel'),station=el('station'),rodLabel=el('rodLabel'),hud=el('hud')
+  const castKey=el('cast').querySelector('kbd')
   let lastScale
   function change(next){
     phase=next
@@ -115,17 +120,21 @@ export function setupFishing(scene,player,keys,beep,hooks={}){
       pulling=false
     }
     if(panel.dataset.phase!==phase)panel.dataset.phase=phase
-    const hidden=['ready','won','lost'].includes(phase)
+    rodLabel.textContent=phase==='hooked'?'Balığı bırak':active?'Oltayı kaldır':'Oltayı al'
+    castKey.hidden=phase==='hooked'
+    const hidden=['ready','hooked','lost'].includes(phase)
     if(cancel.hidden!==hidden)cancel.hidden=hidden
   }
   function toggle(enabled){
+    if(phase==='hooked'){
+      if(enabled)return
+      releaseHookedFish()
+    }
     const changed=active!==enabled
     active=enabled
     gear.visible=enabled
     if(hud.classList.contains('casting')!==enabled)hud.classList.toggle('casting',enabled)
     if(station.hidden!==!enabled)station.hidden=!enabled
-    const label=enabled?'Oltayı kaldır':'Oltayı al'
-    if(rodLabel.textContent!==label)rodLabel.textContent=label
     angle=.31
     bend=0
     change('ready')
@@ -154,9 +163,13 @@ export function setupFishing(scene,player,keys,beep,hooks={}){
     return water
   }
   function input(down,state){
+    if(down&&phase==='hooked'){
+      toast('Önce F ile balığı kancadan bırak')
+      return
+    }
     if(!active||(!player.canFish&&phase==="ready"&&down))return
     if(down && !held){
-      if(phase==='ready'||phase==='lost'||(phase==='won' && age>1.05)){
+      if(phase==='ready'||phase==='lost'){
         charge=0
         change('charge')
       }else if(phase==='bite'){
@@ -205,13 +218,69 @@ export function setupFishing(scene,player,keys,beep,hooks={}){
     if(stress>=1) fail('Misina koptu')
     else if(age>28) fail('Balık kurtuldu')
     else if(remaining<=0){
-      launch.copy(end)
-      title=remember(kind,weight)
-      onCatch?.(kind,weight)
-      change('won')
+      hookPos.copy(end)
+      hookVel.set(0,1.4,0)
+      hookFish()
       beep(523,659,.15)
       beep(784,1046,.34,.15)
     }
+  }
+  function hookFish(){
+    title=remember(kind,weight)
+    onRecordCatch?.(kind,weight)
+    held=false
+    previousTip.copy(tip)
+    fishMesh=buildFishMesh(kind,weight,true)
+    gear.add(fishMesh)
+    change('hooked')
+    swingFish(0,0)
+    drawHUD()
+  }
+  function swingFish(dt,t){
+    // Move the pivot over small steps. Only cancel velocity along the
+    // rope relative to the pivot, leaving the fish's sideways momentum.
+    const steps=Math.max(1,Math.ceil(dt*120)),h=dt/steps
+    anchorVel.subVectors(tip,previousTip).multiplyScalar(dt>0?1/dt:0).clampLength(0,10)
+    for(let i=1;i<=steps;i++){
+      anchor.lerpVectors(previousTip,tip,i/steps)
+      hookVel.y-=14.5*h
+      hookVel.multiplyScalar(Math.exp(-1.55*h))
+      hookPos.addScaledVector(hookVel,h)
+      towardTip.subVectors(anchor,hookPos)
+      if(towardTip.lengthSq()<1e-8)towardTip.set(0,1,0)
+      towardTip.normalize()
+      hookPos.copy(anchor).addScaledVector(towardTip,-ropeLength)
+      if(h>0)hookVel.addScaledVector(towardTip,anchorVel.dot(towardTip)-hookVel.dot(towardTip)).clampLength(0,10)
+    }
+    previousTip.copy(tip)
+    fishMesh.position.copy(hookPos)
+    fishMesh.quaternion.setFromUnitVectors(fishAxis,towardTip)
+    fishMesh.rotateX(player.yaw+.24*Math.sin(t*3.8))
+    fishMesh.children[0].morphTargetInfluences[0]=.62*Math.sin(t*12)
+  }
+  function releaseHookedFish(){
+    if(phase!=='hooked')return null
+    const payload={id:'fish:'+kind,kind,speciesIndex:kind,weight,pos:hookPos.clone(),
+      vel:hookVel.clone().clampLength(0,6),quat:fishMesh.quaternion.clone()}
+    onReleaseFish?.(payload)
+    fishMesh.removeFromParent()
+    fishMesh.children[0].geometry.dispose()
+    fishMesh=null
+    change('ready')
+    drawHUD()
+    return payload
+  }
+  function debugCatch(speciesIndex=0,catchWeight){
+    if(phase==='hooked')releaseHookedFish()
+    if(!active)toggle(true)
+    kind=clamp(Math.trunc(speciesIndex)||0,0,species.length-1)
+    const type=species[kind]
+    weight=catchWeight??(type.min+type.max)/2
+    if(lastCamera)tip.copy(rod.pose(0,0,lastCamera,player.stride,angle,bend,false))
+    hookPos.copy(tip).add(V(.14*Math.sin(player.yaw),-.84,-.14*Math.cos(player.yaw)))
+    hookVel.set(0,.5,0)
+    hookFish()
+    return {kind,weight,phase}
   }
   function updatePhase(dt){
     age+=dt
@@ -245,9 +314,9 @@ export function setupFishing(scene,player,keys,beep,hooks={}){
         break
     }
   }
-  function animateLine(t,camera){
+  function animateLine(dt,t){
     const wet=['wait','bite','fight'].includes(phase)
-    const success=phase==='won'
+    const hooked=phase==='hooked'
     const preview=phase==='charge'
     line.visible=bobber.visible=true
     end.copy(target)
@@ -267,35 +336,31 @@ export function setupFishing(scene,player,keys,beep,hooks={}){
     }
     if(phase==='bite')end.y-=.18+.145*Math.sin(age*16)
     if(phase==='fight')end.y+=Math.max(0,Math.sin(age*5))*(pulling?.61:.12)
-    if(success){
-      const u=Math.min(1,age/1.06)
-      end.set(-.042,.33+.039*Math.sin(t*3),-1.64)
-      camera.localToWorld(end)
-      end.lerpVectors(launch,end,1-(1-u)**2)
-      end.y+=Math.sin(u*Math.PI)*1.4
+    if(hooked){
+      swingFish(dt,t)
+      end.copy(hookPos)
     }
-    bobber.scale.setScalar(wet||phase==='cast'?1:.39)
+    bobber.scale.setScalar(wet||phase==='cast'?1:hooked?.26:.39)
     const sprayTime=phase==='fight' && pulling ? age%(2.9+weight/species[kind].max*.36)-1.72 : age
     splash(wet?sprayTime:-1)
     bobber.position.copy(end)
+    if(hooked)bobber.position.addScaledVector(towardTip,.33)
     bobber.rotation.z=.18*Math.cos(t*4)
     if(line.visible){
       for(let i=0;i<=32;i++){
         const u=i/32
-        const slack=wet && phase!=='fight' ? .32 : .018
+        const slack=hooked?0:wet && phase!=='fight' ? .32 : .018
         points.setXYZ(i,T.MathUtils.lerp(tip.x,end.x,u),T.MathUtils.lerp(tip.y,end.y,u)-slack*4*u*(1-u),T.MathUtils.lerp(tip.z,end.z,u))
       }
       points.needsUpdate=true
     }
     fish.forEach((m,i)=>{
-      m.visible=i===kind && (success||phase==='fight')
+      m.visible=i===kind && phase==='fight'
       if(!m.visible)return
       const size=.64+Math.sqrt(weight)*.36
-      m.scale.setScalar(success?Math.min(1.02,size*.8):size)
-      m.position.copy(end)
-      if(!success)m.position.y-=.13
-      m.rotation.set(.27*Math.sin(t*13),-player.yaw+.32*Math.sin(t*9),success?1.28+.17*Math.sin(t*10):.24*Math.cos(t*7),'YXZ')
-      if(success)m.translateX(-.43*m.scale.x)
+      m.scale.setScalar(size)
+      m.position.copy(end).y-=.13
+      m.rotation.set(.27*Math.sin(t*13),-player.yaw+.32*Math.sin(t*9),.24*Math.cos(t*7),'YXZ')
     })
     rings.forEach((ring,i)=>{
       ring.visible=wet||preview
@@ -325,9 +390,9 @@ export function setupFishing(scene,player,keys,beep,hooks={}){
       value=stress
       button=pulling||stress>.74?'Bırak':'Sar'
     }
-    if(phase==='won'){
-      text=title+' · '+species[kind].name+' · '+kg(weight)
-      button='Tekrar at'
+    if(phase==='hooked'){
+      text=title+' · '+species[kind].name+' · '+kg(weight)+' · F ile yere bırak'
+      button='F · Bırak'
     }
     if(phase==='lost'){text=title;button='Tekrar at'}
     if(hint.textContent!==text)hint.textContent=text
@@ -341,32 +406,35 @@ export function setupFishing(scene,player,keys,beep,hooks={}){
     const danger=phase==='fight'&&(pulling||stress>.74)
     if(panel.classList.contains('danger')!==danger)panel.classList.toggle('danger',danger)
   }
-  function update(dt,t,state,camera){
+  function update(dt,t,state,camera,inertia){
+    lastCamera=camera
     if(!active)return
     if(player.wet||!player.active){toggle(false);return}
     if(['cast','wait','bite','fight'].includes(phase)&&Math.hypot(camera.position.x-target.x,camera.position.z-target.z)>28)fail('Misina menzili aşıldı')
     eye.copy(camera.position)
     updatePhase(dt)
-    if(phase==='won' && age>1.1 && keys.size)change('ready')
     let pitch=.31
     if(phase==='charge')pitch=.38+charge*.46
     if(phase==='cast')pitch=.12+age*.17
     if(phase==='fight')pitch=.45+stress*.4
-    if(phase==='won')pitch=.53
+    if(phase==='hooked')pitch=.53
     angle=damp(angle,pitch,phase==='cast'?21:9,dt)
-    bend=damp(bend,phase==='fight'?stress*.91+.18:phase==='won'?.36:.075,9,dt)
-    tip.copy(rod.pose(dt,t,camera,player.stride,angle,bend,phase==='fight'&&held))
+    bend=damp(bend,phase==='fight'?stress*.91+.18:phase==='hooked'?.36:.075,9,dt)
+    tip.copy(rod.pose(dt,t,camera,player.stride,angle,bend,phase==='fight'&&held,inertia))
     if(phase==='charge')chooseSpot(state,7+charge*11)
-    animateLine(t,camera)
+    animateLine(dt,t)
     drawHUD()
   }
   return {
     get active(){return active},
-    get locked(){return active&&!['ready','lost','won'].includes(phase)},
+    get phase(){return phase},
+    get hasHookedFish(){return phase==='hooked'},
+    get locked(){return active&&!['ready','lost','hooked'].includes(phase)},
     get aiming(){return phase==='charge'},
-    toggle,input,update,
+    toggle,input,update,releaseHookedFish,debugCatch,
+    setRodPhysicsMode:mode=>rod.setPhysicsMode?.(mode),
     draw(renderer,dusk){if(active)rod.draw(renderer,dusk)},
-    cancel:()=>change('ready'),
+    cancel:()=>{if(phase!=='hooked')change('ready')},
     release:()=>{held=false;if(phase==='charge')change('ready')}
   }
 }
