@@ -460,6 +460,7 @@ function syncControls(){
   hudElement.inert=paused
   keys.clear()
   drag=null
+  resetStick()
   player.releaseJump()
   fishing.release()
   cancelThrowCharge()
@@ -483,6 +484,7 @@ function refreshMode(){
   const walking=player.active
   keys.clear()
   drag=null
+  resetStick()
   cancelThrowCharge()
   prevCamYaw=prevCamPitch=null
   fishing.toggle(false)
@@ -817,6 +819,7 @@ function pose(dt){
     hand.update(dt,t,camera,player.stride,handVisible,inertia)
     const hideJump=hudElement.dataset.location==='tower'
     if(jumpBtn.hidden!==hideJump)jumpBtn.hidden=hideJump
+    syncTouchButtons()
   }
   const focus=player.active?camera.position:boat.position
   sun.target.position.copy(focus).divideScalar(texelSize).round().multiplyScalar(texelSize)
@@ -1150,14 +1153,15 @@ window.addEventListener('keyup',e=>{
 window.addEventListener('blur',()=>{
   keys.clear()
   drag=null
+  resetStick()
   player.releaseJump()
   fishing.release()
   cancelThrowCharge()
   prevCamYaw=prevCamPitch=null
 })
-window.addEventListener('pointercancel',()=>{
-  drag=null
-  fishing.release()
+window.addEventListener('pointercancel',e=>{
+  if(drag&&e.pointerId===drag.id)drag=null
+  if(e.pointerType!=='touch')fishing.release()
 })
 document.addEventListener('visibilitychange',()=>{if(!paused&&document.hidden && (player.active||Math.abs(state.v)>.1))overlay('pause')})
 for(const button of document.querySelectorAll('[data-key]')){
@@ -1172,12 +1176,186 @@ for(const button of document.querySelectorAll('[data-key]')){
     button.classList.remove('pressed')
   }
 }
+const touchQuery=window.matchMedia?.('(pointer: coarse)')
+function enableTouchUI(on){document.body.classList.toggle('is-touch',!!on)}
+enableTouchUI(touchQuery?.matches)
+touchQuery?.addEventListener?.('change',e=>{if(e.matches)enableTouchUI(true)})
+window.addEventListener('pointerdown',e=>{if(e.pointerType==='touch')enableTouchUI(true)},{passive:true})
+
+const touchStick=el('touchStick'),touchKnob=el('touchStickKnob')
+const touchJump=el('touchJump'),touchCrouch=el('touchCrouch')
+const touchFish=el('touchFish'),touchFishLabel=el('touchFishLabel')
+const touchUse=el('touchUse'),touchThrow=el('touchThrow')
+const touchBag=el('touchBag'),touchPause=el('touchPause')
+let stickId=null,stickX=0,stickY=0,stickSprint=false
+let fishTouchId=null,throwTouchId=null
+function resetStick(){
+  stickId=null
+  stickX=stickY=0
+  stickSprint=false
+  player.setAnalogMove(0,0,false)
+  if(touchKnob)touchKnob.style.transform='translate(0px,0px)'
+  touchStick?.classList.remove('active','sprinting')
+}
+function updateStickFromPoint(clientX,clientY){
+  if(!touchStick)return
+  const rect=touchStick.getBoundingClientRect()
+  const maxR=Math.max(24,rect.width*.36)
+  const dx=clientX-(rect.left+rect.width*.5)
+  const dy=clientY-(rect.top+rect.height*.5)
+  const dist=Math.hypot(dx,dy)
+  const clamped=Math.min(dist,maxR)
+  const ang=Math.atan2(dy,dx)
+  const cx=dist>0?Math.cos(ang)*clamped:0
+  const cy=dist>0?Math.sin(ang)*clamped:0
+  const rawMag=Math.min(1,dist/maxR)
+  const dead=.12
+  if(rawMag<=dead){
+    stickX=stickY=0
+    stickSprint=false
+  }else{
+    const scaled=(rawMag-dead)/(1-dead)
+    const nx=dist>0?dx/dist:0
+    const ny=dist>0?-dy/dist:0
+    stickX=nx*scaled
+    stickY=ny*scaled
+    stickSprint=rawMag>=.82
+  }
+  if(touchKnob)touchKnob.style.transform=`translate(${cx.toFixed(1)}px,${cy.toFixed(1)}px)`
+  touchStick.classList.toggle('active',rawMag>dead)
+  touchStick.classList.toggle('sprinting',stickSprint)
+  player.setAnalogMove(stickX,stickY,stickSprint)
+}
+if(touchStick){
+  touchStick.onpointerdown=e=>{
+    if(paused)return
+    e.preventDefault()
+    e.stopPropagation()
+    try{touchStick.setPointerCapture(e.pointerId)}catch{}
+    stickId=e.pointerId
+    updateStickFromPoint(e.clientX,e.clientY)
+  }
+  touchStick.onpointermove=e=>{
+    if(e.pointerId!==stickId)return
+    e.preventDefault()
+    updateStickFromPoint(e.clientX,e.clientY)
+  }
+  const endStick=e=>{if(e.pointerId===stickId)resetStick()}
+  touchStick.onpointerup=endStick
+  touchStick.onpointercancel=endStick
+  touchStick.onlostpointercapture=endStick
+}
+if(touchJump){
+  touchJump.onpointerdown=e=>{
+    if(paused)return
+    e.preventDefault()
+    e.stopPropagation()
+    try{touchJump.setPointerCapture(e.pointerId)}catch{}
+    touchJump.classList.add('pressed')
+    jump()
+  }
+  const endJump=()=>{touchJump.classList.remove('pressed');player.releaseJump()}
+  touchJump.onpointerup=endJump
+  touchJump.onpointercancel=endJump
+  touchJump.onlostpointercapture=endJump
+}
+if(touchCrouch){
+  touchCrouch.onpointerdown=e=>{
+    if(paused)return
+    e.preventDefault()
+    e.stopPropagation()
+    player.toggleCrouch()
+  }
+}
+if(touchFish){
+  touchFish.onpointerdown=e=>{
+    if(paused)return
+    e.preventDefault()
+    e.stopPropagation()
+    if(fishing.hasHookedFish){equip();return}
+    try{touchFish.setPointerCapture(e.pointerId)}catch{}
+    fishTouchId=e.pointerId
+    touchFish.classList.add('pressed')
+    fishing.input(true,state)
+  }
+  const endFish=e=>{
+    if(e.pointerId!==fishTouchId)return
+    fishTouchId=null
+    touchFish.classList.remove('pressed')
+    if(!paused)fishing.input(false,state)
+  }
+  touchFish.onpointerup=endFish
+  touchFish.onpointercancel=endFish
+  touchFish.onlostpointercapture=endFish
+}
+if(touchUse){
+  touchUse.onpointerdown=e=>{
+    if(paused||!player.active)return
+    e.preventDefault()
+    e.stopPropagation()
+    consumeHeld()
+  }
+}
+if(touchThrow){
+  touchThrow.onpointerdown=e=>{
+    if(paused)return
+    e.preventDefault()
+    e.stopPropagation()
+    try{touchThrow.setPointerCapture(e.pointerId)}catch{}
+    throwTouchId=e.pointerId
+    touchThrow.classList.add('pressed')
+    startThrowCharge()
+  }
+  touchThrow.onpointerup=e=>{
+    if(e.pointerId!==throwTouchId)return
+    throwTouchId=null
+    touchThrow.classList.remove('pressed')
+    releaseThrowCharge()
+  }
+  const cancelTouchThrow=e=>{
+    if(e.pointerId!==throwTouchId)return
+    throwTouchId=null
+    touchThrow.classList.remove('pressed')
+    cancelThrowCharge()
+  }
+  touchThrow.onpointercancel=cancelTouchThrow
+  touchThrow.onlostpointercapture=cancelTouchThrow
+}
+if(touchBag)touchBag.onclick=()=>{if(!paused&&player.active)toggleInventory()}
+if(touchPause)touchPause.onclick=()=>overlay(paused?null:'pause')
+function syncTouchButtons(){
+  if(touchBag)touchBag.hidden=!player.active
+  if(touchJump)touchJump.hidden=player.inTower
+  if(touchCrouch){
+    touchCrouch.hidden=player.wet||player.inTower
+    touchCrouch.classList.toggle('active',player.crouching)
+    touchCrouch.setAttribute('aria-pressed',String(player.crouching))
+  }
+  if(touchFish){
+    touchFish.hidden=!fishing.active
+    if(fishing.active){
+      const label=fishing.hasHookedFish?'Sal':fishing.phase==='bite'?'Çek!':fishing.phase==='fight'?'Sar':'Olta'
+      if(touchFishLabel&&touchFishLabel.textContent!==label)touchFishLabel.textContent=label
+      touchFish.classList.toggle('is-release',fishing.hasHookedFish)
+    }
+  }
+  const heldItem=looseHeld||hotbar.getActiveItem()
+  if(touchUse)touchUse.hidden=fishing.active||!(heldItem&&(heldItem.category==='grocery'||heldItem.category==='bakery'))
+  if(touchThrow)touchThrow.hidden=!canThrowCurrentItem()
+}
+
 canvas.oncontextmenu=e=>e.preventDefault()
 canvas.onpointerdown=e=>{
   if(paused)return
+  if(e.pointerType==='touch'){
+    if(drag)return
+    try{canvas.setPointerCapture(e.pointerId)}catch{}
+    drag={id:e.pointerId,x:e.clientX,y:e.clientY}
+    return
+  }
   if(e.button===2 && player.active){
     try{canvas.setPointerCapture(e.pointerId)}catch{}
-    drag={x:e.clientX,y:e.clientY}
+    drag={id:e.pointerId,x:e.clientX,y:e.clientY}
     return
   }
   if(e.button!==0)return
@@ -1192,12 +1370,12 @@ canvas.onpointerdown=e=>{
       try{canvas.requestPointerLock()?.catch(fallback)}catch{fallback()}
     }
   }
-  canvas.setPointerCapture(e.pointerId)
-  drag={x:e.clientX,y:e.clientY}
+  try{canvas.setPointerCapture(e.pointerId)}catch{}
+  drag={id:e.pointerId,x:e.clientX,y:e.clientY}
 }
 window.addEventListener('pointerup',e=>{
-  if(e.button===0&&fishing.active&&!paused)fishing.input(false,state)
-  if(e.button===0||e.button===2)drag=null
+  if(e.pointerType!=='touch'&&e.button===0&&fishing.active&&!paused)fishing.input(false,state)
+  if(drag&&e.pointerId===drag.id)drag=null
 })
 let captured=false
 document.addEventListener('pointerlockchange',()=>{
@@ -1220,18 +1398,18 @@ document.addEventListener('mousemove',e=>{
   }
 })
 canvas.onpointermove=e=>{
-  if(paused||!drag||document.pointerLockElement===canvas)return
+  if(paused||!drag||e.pointerId!==drag.id||document.pointerLockElement===canvas)return
   if(player.active){
     lookWithFishing((e.clientX-drag.x)*1.7,(e.clientY-drag.y)*1.7)
-    drag={x:e.clientX,y:e.clientY}
+    drag.x=e.clientX;drag.y=e.clientY
     return
   }
   orbit+=.006*(drag.x-e.clientX)
   if(mode!==1) orbit=Math.atan2(Math.sin(orbit),Math.cos(orbit))
   tilt=clamp(tilt+(e.clientY-drag.y)*.004,-.21,.62)
-  drag={x:e.clientX,y:e.clientY}
+  drag.x=e.clientX;drag.y=e.clientY
 }
-canvas.onlostpointercapture=()=>{drag=null}
+canvas.onlostpointercapture=e=>{if(drag&&e.pointerId===drag.id)drag=null}
 canvas.onwheel=e=>{
   if(paused)return
   e.preventDefault()
@@ -1407,6 +1585,11 @@ window.__PRUVA_DEBUG__=Object.freeze({
   hud:Object.freeze({
     getHealthState:()=>getHealthUIState(),
     openTab:(tab='fish')=>toggleInventory(true,tab)
+  }),
+  touch:Object.freeze({
+    setEnabled:enableTouchUI,
+    setStick:(x=0,y=0,s=false)=>{stickX=x;stickY=y;stickSprint=!!s;player.setAnalogMove(x,y,s)},
+    getState:()=>({isTouch:document.body.classList.contains('is-touch'),stickX,stickY,stickSprint})
   }),
   getCamera:()=>({...camera.position,fov:camera.fov}),
   wakeTrail:foam.trail.getDebugInfo,getVillagers:()=>({miller:environment.villagers.millerInfo()}),

@@ -53,6 +53,7 @@ export function explorer(scene,boat,state,keys,beep,stepSound,{
   let visualY=0,springY=0,springV=0,headRoll=0,fovBoost=0
   let tower=null,balconyAngle=0,balconyVel=0,nearTower=null
   let jumpBuffer=0,jumpHeld=false,coyote=0
+  let analogX=0,analogY=0,analogSprint=false
   let surfaceKind='wood'
   let camMode=0,camBlend=0,camZoom=1,camDist=4.2
   let forceFirstPerson=false
@@ -137,6 +138,7 @@ export function explorer(scene,boat,state,keys,beep,stepSound,{
     mantle=null
     tower=null
     jumpBuffer=coyote=vertical=vx=vz=speed=0
+    analogX=analogY=0;analogSprint=false
     springY=springV=headRoll=balconyVel=0
     surfaceKind='wood'
     feet.set(0,state.spec.deckY,state.spec.embarkZ).applyAxisAngle(up,-state.yaw)
@@ -231,6 +233,7 @@ export function explorer(scene,boat,state,keys,beep,stepSound,{
       tower=null
       balconyVel=0
       vx=vz=speed=vertical=0
+      analogX=analogY=0;analogSprint=false
       pitch=0
       grounded=false
     }else if(nearTower){
@@ -244,6 +247,7 @@ export function explorer(scene,boat,state,keys,beep,stepSound,{
       feet.set(tower.x+.46,tower.y+22.96,tower.z+2.91)
       visualY=feet.y
       vx=vz=speed=vertical=0
+      analogX=analogY=0;analogSprint=false
       yaw=facingYaw=Math.atan2(state.x-feet.x,feet.z-state.z)
       pitch=-.32
     }else if(aboard()<state.spec.boardingRange){
@@ -370,6 +374,7 @@ export function explorer(scene,boat,state,keys,beep,stepSound,{
       wet=wading=crouch=grounded=false
       deck=false
       vx=vz=speed=vertical=0
+      analogX=analogY=0;analogSprint=false
       jumpBuffer=coyote=0
       playStep('mantle',1)
       return true
@@ -383,8 +388,8 @@ export function explorer(scene,boat,state,keys,beep,stepSound,{
 
     // Lighthouse balcony orbital movement with smooth acceleration
     if(tower){
-      const turnInput=locked?0:(input('KeyA')-input('KeyD'))
-      const running=keys.has('ShiftLeft')||keys.has('ShiftRight')
+      const turnInput=locked?0:clamp((input('KeyA')-input('KeyD'))-analogX,-1,1)
+      const running=(keys.has('ShiftLeft')||keys.has('ShiftRight')||analogSprint)&&!locked
       const targetVel=turnInput*(running?1.25:.84)
       balconyVel=damp(balconyVel,targetVel,turnInput?11:14,dt)
       const delta=balconyVel*dt
@@ -424,10 +429,14 @@ export function explorer(scene,boat,state,keys,beep,stepSound,{
       return
     }
 
-    const forward=locked?0:input('KeyW')-input('KeyS')
-    const right=locked?0:input('KeyD')-input('KeyA')
-    const hasInput=!!(forward||right)
-    const running=(keys.has('ShiftLeft')||keys.has('ShiftRight'))&&!locked
+    const keyF=input('KeyW')-input('KeyS')
+    const keyR=input('KeyD')-input('KeyA')
+    const forward=locked?0:clamp(keyF+analogY,-1,1)
+    const right=locked?0:clamp(keyR+analogX,-1,1)
+    const rawMag=Math.hypot(forward,right)
+    const inputMag=Math.min(1,rawMag)
+    const hasInput=inputMag>.01
+    const running=(keys.has('ShiftLeft')||keys.has('ShiftRight')||analogSprint)&&!locked
 
     // Sprinting auto-stands if headroom allows
     if(running && hasInput && crouch && !blocked(feet.x,feet.z,feet.y,1.67)){
@@ -436,7 +445,7 @@ export function explorer(scene,boat,state,keys,beep,stepSound,{
     crouchBlend=damp(crouchBlend,crouch&&!wet?1:0,14,dt)
 
     // World wish direction from camera yaw
-    const inputLen=Math.hypot(forward,right)||1
+    const inputLen=rawMag||1
     const wishX=hasInput?(forward*Math.sin(yaw)+right*Math.cos(yaw))/inputLen:0
     const wishZ=hasInput?(-forward*Math.cos(yaw)+right*Math.sin(yaw))/inputLen:0
 
@@ -502,6 +511,7 @@ export function explorer(scene,boat,state,keys,beep,stepSound,{
       targetSpeed*=clamp(1+feet.y*.58,.65,.94)
     }
     targetSpeed*=slopeFactor
+    if(hasInput&&!keyF&&!keyR)targetSpeed*=clamp(inputMag,.25,1)
 
     // 2D horizontal velocity integration (ground vs air vs water)
     if(wet){
@@ -987,6 +997,11 @@ export function explorer(scene,boat,state,keys,beep,stepSound,{
     discovered,update,embark,interaction,use,look,
     jump:()=>{jumpBuffer=.16;jumpHeld=true},
     releaseJump:()=>{jumpHeld=false},
+    setAnalogMove(x=0,y=0,sprint=false){
+      analogX=clamp(Number(x)||0,-1,1)
+      analogY=clamp(Number(y)||0,-1,1)
+      analogSprint=!!sprint
+    },
     toggleCrouch,
     toggleCamera,
     zoomCamera,
@@ -997,6 +1012,7 @@ export function explorer(scene,boat,state,keys,beep,stepSound,{
       active=deck=wet=wading=crouch=false
       mantle=tower=nearTower=null
       vx=vz=speed=vertical=0
+      analogX=analogY=0;analogSprint=false
       walker.hide()
     }
   }
