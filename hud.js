@@ -2,38 +2,94 @@ import {shops,unlocked,balance} from './market.js'
 import {land,marks,seaBounds} from './world.js'
 import {tau} from './mesh.js'
 export const el=id=>document.getElementById(id)
-const suppressed=()=>document.body.matches('.inCinematic,.state-loading,.state-menu,.state-intro')
+const suppressed=()=>document.body?.matches?.('.inCinematic,.state-loading,.state-menu,.state-intro')
 const health=el('healthWrap'),healthFill=el('healthFill'),healthText=el('healthText')
+let healthTrail=el('healthTrail')
+// Older templates have a single fill and no visibility styles on the meter.
+const legacyMeter=health&&!healthTrail&&healthFill?.parentElement?.id==='healthTrack'
+if(legacyMeter){
+  healthTrail=document.createElement('div')
+  healthTrail.id='healthTrail'
+  healthTrail.style.cssText='position:absolute;inset:0;transform-origin:left;background:#ffcb65'
+  healthFill.parentElement.style.position='relative'
+  healthFill.before(healthTrail)
+  Object.assign(healthFill.style,{position:'relative',transition:'background .2s'})
+  Object.assign(health.style,{border:'none',background:'none',boxShadow:'none',
+    opacity:'0',transition:'opacity .25s',pointerEvents:'none'})
+}
 let shownHp,shownMax,shownDanger,healthColor
+let lastHp,trailHp,trailFrom,trailStart=0,fullSince=null
+
 export function updateHealth(hp,maxHp,danger){
   if(suppressed())return
+  const now=performance.now()
+  const value=Math.max(0,Math.min(hp,maxHp))
+  const first=shownHp===undefined
+  const newMax=maxHp!==shownMax
+  danger=!!danger
+  const hidden=health?.classList.contains('is-hidden')
+  if(value<maxHp||danger){
+    fullSince=null
+    if(hidden||first){
+      health?.classList.remove('is-hidden')
+      if(legacyMeter)health.style.opacity='1'
+    }
+  }else if(!hidden){
+    fullSince??=now
+    if(first||now-fullSince>=2000){
+      health?.classList.add('is-hidden')
+      if(legacyMeter)health.style.opacity='0'
+    }
+  }
   if(shownDanger!==danger){
-    health.classList.toggle('danger',danger)
+    health?.classList.toggle('danger',danger)
     shownDanger=danger
   }
-  const value=Math.ceil(hp)
-  if(value===shownHp&&maxHp===shownMax)return
-  if(shownMax!==maxHp)health.setAttribute('aria-valuemax',maxHp)
-  health.setAttribute('aria-valuenow',value)
-  healthText.textContent=value+' / '+maxHp
-  healthFill.style.transform='scaleX('+value/maxHp+')'
-  const color=value<35?'#ff5a47':value<60?'#ffcb65':'#3de0b4'
-  if(color!==healthColor)health.style.setProperty('--hp',color)
+
+  // The game calls updateHealth every frame, even while the displayed HP is steady.
+  if(newMax)lastHp=trailHp=maxHp
+  const previousTrail=trailHp
+  if(value<lastHp){
+    trailFrom=trailHp
+    trailStart=now+320
+  }
+  if(value>=trailHp)trailHp=value
+  else if(now>trailStart){
+    const t=Math.min(1,(now-trailStart)/480)
+    trailHp=Math.min(trailHp,value+(trailFrom-value)*(1-t)**3)
+  }
+  if(healthTrail&&(newMax||previousTrail!==trailHp)){
+    healthTrail.style.transform='scaleX('+trailHp/maxHp+')'
+  }
+  if(!newMax&&value===lastHp)return
+  lastHp=value
+  if(healthFill)healthFill.style.transform='scaleX('+value/maxHp+')'
+  const rounded=Math.ceil(value)
+  if(!newMax&&rounded===shownHp)return
+  if(newMax)health?.setAttribute('aria-valuemax',maxHp)
+  health?.setAttribute('aria-valuenow',rounded)
+  if(healthText)healthText.textContent=rounded+' / '+maxHp
+  const color=rounded<35?'#ff5a47':rounded<60?'#ffcb65':'#3de0b4'
+  if(color!==healthColor)health?.style.setProperty('--hp',color)
   healthColor=color
-  shownHp=value
+  shownHp=rounded
   shownMax=maxHp
+}
+export function getHealthUIState(){
+  return {hp:shownHp,maxHp:shownMax,danger:!!shownDanger,
+    hidden:health?.classList.contains('is-hidden')??true,trailHp}
 }
 export function flashDamage(){
   if(suppressed())return
-  el('damageFlash').animate([{opacity:0},{opacity:1,offset:.09},{opacity:0}],{duration:490})
+  el('damageFlash')?.animate?.([{opacity:0},{opacity:1,offset:.09},{opacity:0}],{duration:490})
 }
 const white='#f7fcff',amber='#ffcf6b',navy='#07293f'
 const place=el('place'),cash=el('cash'),notice=el('notice')
 const face=document.createElement('canvas')
 face.width=face.height=440
-const dial=el('speed').getContext('2d')
-const compass=el('compass').getContext('2d')
-const small=el('chart').getContext('2d'),large=el('atlas').getContext('2d')
+const dial=el('speed')?.getContext('2d')
+const compass=el('compass')?.getContext('2d')
+const small=el('chart')?.getContext('2d'),large=el('atlas')?.getContext('2d')
 function line(c,x1,y1,x2,y2,color,w){
   c.strokeStyle=color
   c.lineWidth=w
@@ -162,6 +218,8 @@ function heading({yaw,x,z,boat,deck}){
 }
 let mapTime=-Infinity,mapX,mapZ,mapYaw,boatX,boatZ
 export function chart(state,full=false,discovered){
+  const c=full?large:small
+  if(!c)return
   if(!full){
     const now=performance.now()
     if(now-mapTime<40)return
@@ -175,7 +233,6 @@ export function chart(state,full=false,discovered){
     boatX=boat?.x
     boatZ=boat?.z
   }
-  const c=full?large:small
   const scale=full?304/seaBounds.radius:.65
   const cx=full?seaBounds.x:state.x,cz=full?seaBounds.z:state.z
   if(full){
@@ -258,12 +315,14 @@ export function chart(state,full=false,discovered){
 }
 export function hud(state){
   if(suppressed())return
-  if(!state.boat)gauge(state)
-  heading(state)
-  const wallet=balance()+' para'
-  if(cash.textContent!==wallet)cash.textContent=wallet
+  if(dial&&!state.boat)gauge(state)
+  if(compass)heading(state)
+  if(cash){
+    const wallet=balance()+' para'
+    if(cash.textContent!==wallet)cash.textContent=wallet
+  }
   chart(state)
-  if(state.boat)return
+  if(state.boat||!place)return
   let nearest=165,title='Açık Deniz'
   for(const [x,z,,,name] of marks){
     const distance=Math.hypot(state.x-x,state.z-z)
@@ -273,7 +332,7 @@ export function hud(state){
 }
 let toastTimer
 export function toast(text){
-  if(suppressed())return
+  if(suppressed()||!notice)return
   clearTimeout(toastTimer)
   notice.textContent=text
   notice.style.opacity=1

@@ -53,14 +53,15 @@ body.state-menu #hud *,
 body.state-intro #hud *,
 body.inCinematic #hud *{pointer-events:none!important}
 
-#brand,nav,#controls,#keys,.row{display:flex;align-items:center}
+#brand,nav,#controls{display:flex;align-items:center}
 #brand,nav{position:absolute;top:calc(var(--edge) + var(--safe-t));height:44px;gap:12px}
 #brand{left:calc(var(--edge) + var(--safe-l));filter:drop-shadow(0 2px 6px rgba(4,16,26,.65))}
 #brand b{font-family:var(--font-serif);font-size:23px;letter-spacing:.18em;font-weight:700;line-height:1;color:var(--limewash)}
 #brand span{font-size:12.5px;font-weight:500;letter-spacing:.03em;display:block;margin-top:3px;color:var(--limewash-soft)}
 svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round;stroke-width:1.75}
 #brand svg{width:40px;height:40px;color:var(--limewash)}
-#hud>nav,#keys,#walkKeys,#pause{display:none!important}
+#hud>nav,#pause,#rod,#pack,#bagButton,#station,#hotbarHint,
+#keys,#walkKeys,#fishDial,#dragHud,#rhythmOverlay{display:none!important}
 
 #hud button{
   appearance:none;display:grid;place-items:center;pointer-events:auto;
@@ -75,14 +76,12 @@ svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-linecap:round;st
 #chart,#speed{position:absolute;bottom:calc(var(--edge) + var(--safe-b));width:clamp(150px,13.5vw,216px);height:auto;filter:drop-shadow(0 8px 20px rgba(4,16,26,.45))}
 #chart{top:calc(var(--edge) + var(--safe-t));right:calc(var(--edge) + var(--safe-r));bottom:auto;left:auto;width:var(--chart-size);border-radius:50%;pointer-events:auto;cursor:zoom-in;display:block}
 #speed{right:calc(var(--edge) + var(--safe-r))}
-#keys{position:absolute;gap:18px;bottom:calc(var(--edge) + var(--safe-b) + 4px);left:50%;transform:translateX(-50%);white-space:nowrap;text-shadow:0 1px 4px #001827;font-size:13px;font-weight:600}
-#keys span,.row{display:flex;gap:6px;align-items:center}
+.row{display:flex;gap:6px;align-items:center}
 kbd{
   display:inline-grid;place-content:center;padding:0 6px;height:22px;min-width:22px;
   background:var(--hull-abyss);border:1px solid var(--seam-strong);border-bottom:2px solid rgba(245,239,226,.34);
   border-radius:3px;color:var(--limewash);font:650 11px var(--font-sans);letter-spacing:.02em;
 }
-#keys kbd:last-of-type{margin-right:3px}
 #notice{
   position:absolute;top:17%;left:50%;transform:translateX(-50%);
   font-size:14px;font-weight:600;letter-spacing:.01em;
@@ -95,7 +94,7 @@ kbd{
 #controls div{display:flex;gap:8px}
 #controls button{width:56px;height:56px;font-size:22px;font-weight:700}
 
-@media(max-width:1040px){#keys{gap:12px}#keys span:last-child{display:none}}
+#hud.onDeck{--chart-size:clamp(112px,11vw,170px)}
 @media(pointer:coarse),(max-width:840px){
   #hud{--chart-size:108px}#hud.onDeck{--chart-size:92px}
   #controls{display:flex}#speed{width:128px;bottom:calc(95px + var(--safe-b))}
@@ -104,111 +103,59 @@ kbd{
 @media(max-width:600px){#hud{--edge:14px;--chart-size:88px}#hud.onDeck{--chart-size:80px}#compass{width:min(210px,calc(100vw - 208px));top:68px}#speed{width:108px}#notice{top:24%}}
 @media(max-height:540px){#hud{--edge:12px;--chart-size:78px}#hud.onDeck{--chart-size:72px}#speed{width:90px;bottom:74px}#controls button{width:46px;height:46px}#notice{top:27%}}
 
-#hud #deck,#hud #cast,#hud #bagButton,#hud #cancel{
-  border-radius:4px;display:flex;align-items:center;justify-content:center;gap:8px;
-  width:auto;height:42px;padding:0 15px;font-size:13.5px;font-weight:650;
-  box-shadow:0 6px 18px rgba(4,15,24,.34);
-}
 #hud #deck{
   position:absolute;bottom:calc(var(--edge) + var(--safe-b));left:50%;translate:-50% 0;white-space:nowrap;
+  display:flex;align-items:center;justify-content:center;gap:8px;width:auto;height:42px;
+  padding:0 15px;font-size:13.5px;font-weight:650;box-shadow:0 6px 18px rgba(4,15,24,.34);
   background:var(--brass);color:var(--hull-abyss);border-color:rgba(255,248,228,.55);
 }
-#hud #deck:hover,#hud #cast:hover{background:#efd086}
-#deck kbd,#cast kbd{background:rgba(8,23,36,.16);color:inherit;border-color:rgba(8,23,36,.36);height:21px}
-.onDeck #speed,.onDeck #compass,.onDeck #controls button[data-key=Space]{display:none}
-.onDeck #deck{bottom:auto;top:calc(var(--edge) + var(--safe-t));left:50%;background:rgba(13,33,49,.92);color:var(--limewash);border-color:var(--seam-strong)}
-.onDeck #deck kbd{border-color:var(--seam-strong)}
-
-#station{
-  position:absolute;bottom:calc(var(--edge) + var(--safe-b) + 114px);left:50%;translate:-50% 0;
-  display:flex;align-items:center;gap:16px;
-  background:rgba(13,33,49,.94);border:1px solid var(--seam-strong);border-radius:4px;
-  padding:10px 12px 10px 18px;box-shadow:0 10px 30px rgba(3,14,24,.45);
+#hud #deck:hover{background:#efd086}
+#deck kbd{background:rgba(8,23,36,.16);color:inherit;border-color:rgba(8,23,36,.36);height:21px}
+.onDeck #speed,.onDeck #controls button[data-key=Space]{display:none}
+#hud.onDeck #deck{
+  position:absolute;left:50%;top:calc(50% + 26px);bottom:auto;right:auto;translate:-50% 0;
+  height:auto;padding:5px 11px;border-radius:999px;gap:6px;
+  background:rgba(8,23,36,.48);backdrop-filter:blur(5px);border:1px solid rgba(245,239,226,.2);
+  box-shadow:0 4px 14px rgba(0,0,0,.26);color:var(--limewash);
+  font-size:12.5px;font-weight:600;letter-spacing:.01em;
 }
-#hud #cast{background:var(--brass);color:var(--hull-abyss);min-width:146px;white-space:nowrap;flex-shrink:0}
-#hud #fishing[data-phase=wait] #cast,#hud #fishing[data-phase=cast] #cast{background:var(--hull-raised);color:var(--limewash);border-color:var(--seam-strong)}
-#fishing[data-phase=wait] kbd,#fishing[data-phase=cast] kbd{display:none}
-#hud #cancel{padding:0;width:38px;height:38px;font-size:20px}
-#fishHint{font-size:14.5px;font-weight:600;white-space:nowrap;color:var(--limewash)}
-#meter{background:rgba(245,239,226,.16);margin-top:8px;border-radius:2px;overflow:hidden;height:5px}
-#fill{height:100%;transform-origin:left;background:#45ddc6}
-#fishing.danger #fill{background:var(--lighthouse)}
-#fishing.danger #fishHint{color:#ff9c8a}
-#fishing[data-phase=bite] #fishHint,#fishing[data-phase=won] #fishHint{color:var(--brass);font-size:16px}
-#hud #fishing[data-phase=bite] #cast{background:#76ffee;color:var(--hull-abyss)}
-
-#hud #bagButton{position:absolute;left:calc(var(--edge) + var(--safe-l));top:calc(var(--edge) + var(--safe-t) + 60px);height:38px;background:rgba(13,33,49,.88);font-size:13.5px}
-#bagButton b{color:var(--brass);font-variant-numeric:tabular-nums}
-#bag{position:absolute;left:calc(var(--edge) + var(--safe-l));top:calc(var(--edge) + var(--safe-t) + 106px);padding:12px 16px;border-radius:4px;background:rgba(13,33,49,.96);border:1px solid var(--seam-strong);width:265px;pointer-events:auto}
-@media(max-width:840px) and (min-width:621px){#hud:not(.onDeck) #deck{bottom:90px}}
-#bag small{color:var(--brass)}
-@media(pointer:coarse),(max-width:840px){
-  #hud #deck{bottom:25px}#deck kbd,#cast kbd{display:none}
-  #station{bottom:164px;padding:10px 12px;gap:9px}
-  #station>div{max-width:100%}#fishHint{white-space:normal;line-height:1.3;font-size:13px}#hud #cast{min-width:94px;padding:0 10px}
+#hud.onDeck #deck kbd{
+  width:18px;min-width:18px;height:18px;padding:0;font-size:10px;border-radius:4px;
+  background:rgba(245,239,226,.18);border:none;color:#fff;
 }
-@media(max-width:620px){
-  #hud:not(.onDeck) #deck{bottom:86px}#hud #deck{bottom:90px;padding:0 10px;height:40px;font-size:13px}
-  #hud:not(.onDeck) #speed{bottom:140px;width:98px}
-  #hud #bagButton{top:calc(var(--edge) + 56px);height:38px}
-  #station{width:calc(100% - 24px);justify-content:center;flex-wrap:nowrap}
-  #station>div{min-width:0}#cancel{flex-shrink:0}
-  #fishHint{text-align:center}
-  #fishing[data-phase=bite] #fishHint,#fishing[data-phase=won] #fishHint{font-size:14px}
-  #meter{margin:7px auto 0}
-  #notice{width:max-content;max-width:92vw}
-}
-@media(max-height:540px){#station{bottom:96px}#hud #deck{bottom:15px}#hud:not(.onDeck) #deck{bottom:15px}#bag .row{min-height:24px}#bag{top:102px}#fishHint{font-size:12px}.onDeck #controls{bottom:70px}}
-.onDeck #compass,.onDeck #chart{display:block}
-.onDeck{--chart-size:clamp(112px,11vw,170px)}
-#hud.onDeck #deck,#hud #rod,#hud #jump{
-  position:absolute;left:auto;right:calc(var(--edge) + var(--safe-r));bottom:calc(var(--edge) + var(--safe-b));top:auto;translate:none;
-  background:var(--brass);color:var(--hull-abyss);border-radius:4px;height:42px;padding:0 14px;width:auto;
-  display:flex;align-items:center;gap:8px;font-size:13.5px;font-weight:650;
-}
-#hud.onDeck #deck kbd{border-color:rgba(8,23,36,.36)}
-#hud #rod{bottom:calc(var(--edge) + var(--safe-b) + 50px);background:rgba(13,33,49,.9);color:var(--limewash);border-color:var(--seam-strong)}
-#deck[hidden]+#fishing #rod{bottom:calc(var(--edge) + var(--safe-b))}
+#hud.onDeck #deck:is(:hover,:focus-visible){border-color:var(--brass)}
+/* Leave the reticle clear for timed fishing cues and the tension gauge. */
+#hud.onDeck:has(#fishing:is([data-phase=charge],[data-phase=nibble],[data-phase=bite],[data-phase=fight])) #deck{visibility:hidden}
 #reticle{position:absolute;left:50%;top:50%;translate:-50% -50%;height:6px;width:6px;background:var(--limewash);border-radius:50%;box-shadow:0 0 0 2px rgba(8,23,36,.52)}
+#hud[data-camera=tp] #reticle{display:none}
 #hud #jump{display:none}
 @media(max-width:840px),(pointer:coarse){
-  #rod kbd{display:none}
-  #hud #jump{display:flex;bottom:22px;left:50%;right:auto;translate:-50% 0}
-  #hud.onDeck #deck,#hud #rod{top:calc(var(--edge) + var(--chart-size) + 10px);bottom:auto;right:var(--edge);height:39px;font-size:13px;padding:0 12px}
-  #hud #rod{top:calc(var(--edge) + var(--chart-size) + 56px)}
-  #deck[hidden]+#fishing #rod{top:calc(var(--edge) + var(--chart-size) + 10px);bottom:auto}
-  #hud.onDeck #bagButton{top:calc(var(--edge) + 56px);height:38px}
+  #hud:not(.onDeck) #deck{bottom:90px}
+  #hud:not(.onDeck) #deck kbd{display:none}
+  #hud #jump{
+    display:flex;position:absolute;bottom:22px;left:50%;translate:-50% 0;align-items:center;
+    width:auto;height:42px;padding:0 14px;background:var(--brass);color:var(--hull-abyss);font-size:13.5px;font-weight:650;
+  }
   .onDeck #compass{top:12px}
-  .onDeck #chart{top:var(--edge);right:var(--edge);bottom:auto;left:auto;width:var(--chart-size);display:block}
 }
-@media(max-width:680px){.onDeck #compass{top:12px;width:150px}.onDeck.casting #compass{display:none}.onDeck #notice{top:31%}.onDeck #bag{top:calc(var(--edge) + 104px)}}
-@media(max-width:480px){.onDeck #compass{display:none}}
+@media(max-width:700px),(max-height:540px){
+  #hud.onDeck #compass{top:90px;width:min(56vw,300px)}
+  .onDeck.casting #compass{display:none}
+  .onDeck #notice{top:31%}
+}
+@media(max-width:620px){
+  #hud:not(.onDeck) #deck{bottom:86px;padding:0 10px;height:40px;font-size:13px}
+  #hud:not(.onDeck) #speed{bottom:140px;width:98px}
+  .onDeck #brand span{max-width:121px;line-height:1.1}
+  #notice{width:max-content;max-width:92vw}
+}
 @media(max-height:540px){
-  .onDeck #compass{display:none}
-  .onDeck #chart{top:var(--edge);right:var(--edge);bottom:auto;left:auto;width:var(--chart-size);display:block}
-  .onDeck #controls,#hud #jump{bottom:15px}
+  .onDeck #controls,#hud #jump,#hud:not(.onDeck) #deck{bottom:15px}
   .onDeck.casting #controls{display:none}
-  #hud.onDeck #deck,#hud #rod{top:calc(var(--edge) + var(--chart-size) + 8px);bottom:auto;height:36px}
-  #hud #rod{top:calc(var(--edge) + var(--chart-size) + 50px)}
-  #deck[hidden]+#fishing #rod{top:calc(var(--edge) + var(--chart-size) + 8px);bottom:auto}
-  #hud.onDeck #bagButton{top:calc(var(--edge) + 50px);height:36px}
-  #bag{top:calc(var(--edge) + 92px)}
 }
-#hud[data-camera=tp] #reticle{display:none}
-#hud[data-posture=crouch] #walkKeys span:nth-child(4) kbd{background:var(--brass);color:var(--hull-abyss);border-color:#fff1b7}
-#hud[data-location=tower] #walkKeys span{display:none}
-#hud[data-location=tower] #walkKeys:before{content:"A / D ile balkonda dolaş · C Kamera"}
-#hud[data-location=sea] #walkKeys span:nth-child(4){display:none}
-#hud[data-location=sea] #walkKeys span:nth-child(1){font-size:0}
-#hud[data-location=sea] #walkKeys span:nth-child(1):after{content:" Yüz";font-size:13px}
-#hud[data-location=sea] #walkKeys span:nth-child(2){font-size:0}
-#hud[data-location=sea] #walkKeys span:nth-child(2):after{content:" Hızlı yüz";font-size:13px}
-#hud[data-location=sea] #walkKeys span:nth-child(3){font-size:0}
-#hud[data-location=sea] #walkKeys span:nth-child(3):after{content:" Tırman / Sıçra";font-size:13px}
-@media(max-width:620px){.onDeck #bag{z-index:1}.onDeck #brand span{max-width:121px;line-height:1.1}}
-@media(max-width:700px),(max-height:540px){#hud.onDeck #compass{display:block;top:90px;width:min(56vw,300px)}#hud.onDeck #bagButton{max-width:53vw;font-size:11px;padding:6px;gap:4px}}
-#hud #bag{width:min(355px,92vw);max-height:calc(100dvh - 158px);overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y;scrollbar-color:#3a647a var(--hull-abyss);padding:0 14px 10px;z-index:5}
-#bag small{display:block;position:sticky;top:0;background:var(--hull-ink);padding:12px 0;font-weight:700;border-bottom:1px solid var(--seam)}
+
+#inventory #bag{position:static;width:auto;max-height:none;border:none;background:none;padding:8px 0 0}
+#bag small{display:block;color:var(--brass);padding:4px 0 12px;font-weight:600}
 #bag #species .row{min-height:46px;justify-content:flex-start;gap:9px;font-weight:600;border-top:1px solid var(--seam)}
 #species canvas{width:64px;height:auto;flex-shrink:0;pointer-events:none}
 #species span{margin-left:auto;font-size:12px;text-align:right;color:var(--brass);font-variant-numeric:tabular-nums}
@@ -216,43 +163,70 @@ kbd{
 
 #healthWrap{
   position:absolute;left:calc(var(--edge) + var(--safe-l));bottom:calc(var(--edge) + var(--safe-b));
-  display:flex;align-items:center;gap:9px;width:202px;padding:8px 12px;
-  border:1px solid var(--seam-strong);border-radius:4px;
-  background:rgba(13,33,49,.9);box-shadow:0 6px 16px rgba(4,14,22,.35);
-  font:650 13px var(--font-sans);font-variant-numeric:tabular-nums;--hp:#3de0b4;
+  display:flex;align-items:center;gap:8px;width:210px;pointer-events:none;
+  background:none;border:none;box-shadow:none;padding:0;
+  font-weight:700;font-variant-numeric:tabular-nums;--hp:#3de0b4;
+  transition:opacity .35s ease,transform .35s cubic-bezier(.23,1,.32,1);
 }
-#healthWrap.danger{border-color:var(--lighthouse);box-shadow:0 0 14px rgba(223,74,50,.45)}
-#healthWrap svg{width:16px;height:16px;fill:var(--hp);stroke:none}
-#healthTrack{flex:1;height:6px;background:rgba(245,239,226,.16);border-radius:2px;overflow:hidden}
-#healthFill{height:100%;background:var(--hp);border-radius:2px;transform-origin:left;transition:transform .22s ease-out,background .2s}
-#healthText{min-width:58px;text-align:right}
+#healthWrap.is-hidden{opacity:0;transform:translateY(8px);pointer-events:none}
+#healthWrap svg{
+  width:18px;height:18px;fill:#ff806c;stroke:none;
+  filter:drop-shadow(0 1px 2px #401315) drop-shadow(0 0 5px #ff694f99);
+}
+#healthTrack{
+  flex:1;position:relative;overflow:hidden;height:8px;border-radius:999px;
+  background:rgba(8,23,36,.48);backdrop-filter:blur(4px);border:1px solid rgba(245,239,226,.22);
+}
+#healthTrail,#healthFill{position:absolute;inset:0;transform-origin:left;border-radius:inherit}
+#healthTrail{background:rgba(255,245,230,.82)}
+#healthFill{
+  background:var(--hp);box-shadow:0 0 12px color-mix(in srgb,var(--hp) 55%,transparent);
+  transition:background .2s;
+}
+#healthText{min-width:54px;text-align:right;font-size:11.5px;text-shadow:0 1px 4px rgba(0,0,0,.85)}
+#healthWrap.danger svg{fill:#ff475c}
+@media(prefers-reduced-motion:no-preference){
+  #healthWrap.danger svg{animation:heartbeat 1.1s ease-out infinite}
+  #healthWrap.danger #healthTrack{animation:dangerGlow 1.1s ease-out infinite}
+}
+@keyframes heartbeat{14%,38%{transform:scale(1.16)}26%,55%{transform:scale(1)}}
+@keyframes dangerGlow{14%,38%{box-shadow:0 0 11px #eb224cbb}26%,55%{box-shadow:0 0 3px #eb224c66}}
 #damageFlash{position:fixed;inset:0;pointer-events:none;opacity:0;background:radial-gradient(ellipse at center,transparent 28%,rgba(223,74,50,.35) 65%,rgba(195,24,10,.88))}
 @media(pointer:coarse),(max-width:840px){
-  #healthWrap{bottom:90px;width:min(175px,46vw);padding:7px 9px;gap:6px;font-size:12px}
+  #healthWrap{bottom:90px;width:min(175px,46vw);gap:6px}
   #hud:not(.onDeck) #healthWrap{bottom:146px}
-  #hud.casting #healthWrap{bottom:186px}
 }
-@media(max-height:540px){#hud #healthWrap,#hud.casting #healthWrap{bottom:78px;width:156px;padding:5px 9px;font-size:11px}}
+@media(max-width:660px){#hud.onDeck #healthWrap{bottom:174px}}
+@media(max-height:540px){#hud #healthWrap,#hud.onDeck #healthWrap{bottom:92px;width:156px}}
 
-#hud #pack,#inventory{
-  position:absolute;left:calc(var(--edge) + var(--safe-l));top:calc(var(--edge) + var(--safe-t) + 106px);
-  background:rgba(13,33,49,.94);border:1px solid var(--seam-strong);border-radius:4px;pointer-events:auto;
-}
-#hud #pack{display:flex;gap:8px;align-items:center;width:auto;height:38px;padding:0 13px;font-size:13.5px;font-weight:650}
-#itemCount,#groceries b{color:var(--brass);font-variant-numeric:tabular-nums}
 #inventory{
-  top:calc(var(--edge) + var(--safe-t) + 152px);width:min(336px,90vw);
-  padding:0 14px 14px;z-index:8;max-height:calc(100dvh - 230px);
-  overflow:auto;touch-action:pan-y;scrollbar-color:#3a647a var(--hull-abyss);
-  box-shadow:0 14px 36px rgba(4,14,22,.52);
-  border-top:2px solid var(--lighthouse);
+  position:absolute;left:calc(var(--edge) + var(--safe-l));top:calc(var(--edge) + var(--safe-t) + 56px);
+  width:min(372px,calc(100vw - 2 * var(--edge) - var(--safe-l) - var(--safe-r)));
+  max-height:calc(100dvh - 150px);padding:0 14px 14px;z-index:14;pointer-events:auto;
+  overflow:auto;overscroll-behavior:contain;touch-action:pan-y;scrollbar-color:#3a647a var(--hull-abyss);
+  background:rgba(13,33,49,.95);backdrop-filter:blur(8px);border:1px solid var(--seam-strong);
+  border-top:2px solid var(--brass);border-radius:6px;box-shadow:0 14px 36px rgba(4,14,22,.42);
 }
-#inventory header{
+.inv-head{
   position:sticky;top:0;z-index:2;display:flex;align-items:center;justify-content:space-between;
-  font-size:12px;letter-spacing:.1em;font-weight:700;background:var(--hull-ink);
-  padding:12px 0 9px;border-bottom:1px solid var(--seam);color:var(--limewash);
+  flex-wrap:wrap;gap:6px 10px;background:var(--hull-ink);border-bottom:1px solid var(--seam);
 }
-#inventory header small{font-size:11px;letter-spacing:0;font-weight:500;color:var(--limewash-muted)}
+.inv-tabs{display:flex;align-items:center;gap:10px}
+#inventory .inv-tab{
+  display:flex;align-items:center;gap:5px;white-space:nowrap;width:auto;
+  padding:0 2px;border:0;border-bottom:2px solid transparent;border-radius:0;
+  background:none;color:var(--limewash-soft);font-size:13px;font-weight:650;
+}
+#inventory .inv-tab:is(:hover,:focus-visible){color:var(--brass);background:var(--hull-raised)}
+#inventory .inv-tab.active{color:var(--limewash);border-color:var(--brass)}
+.inv-tab b,.inv-cash{color:var(--brass);font-variant-numeric:tabular-nums}
+.inv-tab b{padding:2px 5px;background:var(--brass-soft);border-radius:5px;font-size:11px}
+.inv-cash{margin:6px 0 6px auto;font-size:12px;font-weight:700;white-space:nowrap}
+@media(max-width:380px){
+  #inventory{padding:0 9px 10px}
+  .inv-tabs{gap:6px}
+  #inventory .inv-tab{font-size:12px}
+}
 #groceries{padding-top:10px;font-size:13px}
 .inv-empty{color:var(--limewash-soft);font-size:12.5px;line-height:1.45;padding:4px 2px 10px}
 .inv-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
@@ -268,7 +242,6 @@ kbd{
 .inv-title{font-size:11.5px;font-weight:600;color:var(--limewash);text-align:center;line-height:1.2;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .inv-qty{position:absolute;left:6px;bottom:5px;font-size:11px;font-weight:700;color:#fff;text-shadow:0 1px 3px rgba(0,0,0,.85);font-variant-numeric:tabular-nums}
 .inv-slot-tag{position:absolute;top:5px;left:6px;width:17px;height:17px;border-radius:2px;display:grid;place-items:center;font-size:10.5px;font-weight:750;background:var(--limewash);color:var(--hull-abyss)}
-#hud #pack[aria-expanded=true]{background:var(--lighthouse);border-color:var(--lighthouse-hi);color:var(--limewash)}
 #reticle.target{background:var(--brass);box-shadow:0 0 0 2px var(--hull-abyss),0 0 0 4px var(--limewash)}
 
 /* ==================== HOW TO FISH 1-2-3-4 HOTBAR (PRESERVED BIREBIR) ==================== */
@@ -286,17 +259,6 @@ kbd{
   height:100%;width:100%;transform-origin:left;transform:scaleX(0);
   background:linear-gradient(90deg,var(--brass) 0%,var(--lighthouse-hi) 100%);
 }
-#hotbarHint{
-  display:inline-flex;align-items:center;gap:12px;
-  padding:5px 12px;border-radius:4px;
-  background:rgba(8,23,36,.84);border:1px solid var(--seam-strong);
-  color:var(--limewash);font-size:12px;font-weight:600;
-  text-shadow:0 1px 3px rgba(0,0,0,.6);
-  pointer-events:auto;cursor:pointer;
-  transition:opacity .18s ease,transform .18s ease;
-}
-#hotbarHint span{display:inline-flex;align-items:center;gap:5px}
-#hotbarHint kbd{height:19px;min-width:19px;padding:0 5px;font-size:10.5px}
 #hotbar{
   display:flex;align-items:flex-end;gap:10px;
   padding:22px 4px 4px;
@@ -378,10 +340,7 @@ kbd{
   #hud #hotbar .hb-slot{width:52px;height:52px}
   #hud #hotbar .hb-slot.active{transform:translateY(-13px) scale(1.08)}
   .hb-icon{width:40px;height:40px}
-  #hud #pack{font-size:12px;top:calc(var(--edge) + 98px);height:32px;padding:0 8px}
-  #inventory{top:calc(var(--edge) + 134px);max-height:calc(100dvh - 164px)}
 }
-@media(max-width:700px){#hud #pack{font-size:12px;top:calc(var(--edge) + 98px);height:32px;padding:0 8px}#inventory{top:calc(var(--edge) + 134px);max-height:calc(100dvh - 164px)}}
 
 /* ==================== 1. NAUTICAL CHART LOADING SCREEN ==================== */
 #loadingScreen{
@@ -734,6 +693,11 @@ kbd{
   font-size:14.5px;font-weight:600;color:var(--limewash);
 }
 #vesselRow select,.physics-row select{min-width:210px;max-width:60%}
+.physics-row:has(+ .mode-desc){border-bottom:none;padding-bottom:8px}
+.mode-desc{
+  font-size:12px;line-height:1.45;color:var(--limewash-muted);
+  padding:0 0 15px;border-bottom:1px solid var(--seam);
+}
 #limitRow small{display:block;color:var(--limewash-muted);font-size:12px;font-weight:400;margin-top:3px}
 #limit{
   background:var(--hull-abyss);color:var(--brass);
@@ -1045,12 +1009,13 @@ body.inCinematic #skipCinematic{opacity:1;visibility:visible;pointer-events:auto
   <kbd>Esc</kbd>
 </button>
 
-<!-- GAMEPLAY HUD (all original IDs & DOM structure intact) -->
+<!-- GAMEPLAY HUD -->
 <div id="hud">
 <div id="damageFlash"></div>
-<div id="healthWrap" role="meter" aria-label="Can" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100">
+<div id="healthWrap" class="is-hidden" role="meter" aria-label="Can" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100">
 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21 3 12C-3 5 6-2 12 5 18-2 27 5 21 12Z"/></svg>
-<div id="healthTrack"><div id="healthFill"></div></div><span id="healthText">100 / 100</span>
+<div id="healthTrack"><div id="healthTrail"></div><div id="healthFill"></div></div>
+<span id="healthText">100 / 100</span>
 </div>
 <div id="brand">
 <svg viewBox="0 0 48 48"><circle cx="24" cy="9" r="4.3" stroke-width="3"/><path d="M24 14v26M15 18h18M6 26Q10 38 24 41Q38 38 42 26M5 32l1-7 7 3M35 28l7-3 1 7" stroke-width="3.4"/><path d="M3 19Q6 7 16 4M32 4q10 3 13 15" stroke="#e4b85e" stroke-width="2.8"/></svg>
@@ -1061,27 +1026,30 @@ body.inCinematic #skipCinematic{opacity:1;visibility:visible;pointer-events:auto
 </nav>
 <canvas id="chart" width="440" height="440" role="button" tabindex="0" aria-label="Haritayı aç" title="Harita (M)"></canvas>
 <canvas id="speed" width="440" height="440"></canvas>
-<div id="keys" hidden><span><kbd>W</kbd><kbd>S</kbd>Gaz / Geri</span><span><kbd>A</kbd><kbd>D</kbd>Dümen</span><span><kbd>Space</kbd>Fren</span><span><kbd>M</kbd>Harita</span><span><kbd>C</kbd>Kamera</span></div>
 <button id="deck" title="Etkileşim (E)"><kbd>E</kbd><span id="returnLabel">Güverteye in</span></button>
 <div id="fishing" hidden>
 <div id="reticle"></div>
-<div id="walkKeys" hidden><span><kbd>WASD</kbd> Yürü</span><span><kbd>Shift</kbd> Koş</span><span><kbd>Space</kbd> Atla</span><span><kbd>X</kbd> Eğil</span><span><kbd>C</kbd> Kamera</span></div>
-<button id="rod"><kbd>F</kbd><span id="rodLabel">Oltayı al</span></button>
+<div id="fishingUiRoot" hidden></div>
 <button id="jump" aria-label="Atla">↑ Atla</button>
-<button id="bagButton" aria-expanded="false"><svg viewBox="0 0 24 24"><path d="M6 12Q13 2 22 12Q13 22 6 12L2 8v8L6 12M15 7.7q-3 4.3 0 8.6"/><circle cx="17.5" cy="11.5" r=".6"/></svg>Av defteri <b id="total">0</b><span id="cash" style="color:#e4b85e"></span></button>
-<button id="pack" aria-expanded="false" aria-controls="inventory"><kbd>Tab</kbd> Envanter <b id="itemCount">0</b></button>
-<div id="inventory" hidden><header><span>ENVANTER</span><small>Üzerine gel + 1–4 veya sürükle</small></header><div id="groceries"></div></div>
-<div id="bag" hidden><small>Tür · Toplam av · En ağır balık</small><div id="species"></div></div>
+<button id="bagButton" hidden aria-expanded="false" aria-controls="bag">Av Defteri</button>
+<button id="pack" hidden aria-expanded="false" aria-controls="inventory">Envanter</button>
+<div id="inventory" hidden>
+  <header class="inv-head">
+    <div class="inv-tabs" role="tablist" aria-label="Çanta sekmeleri">
+      <button id="invTabItems" type="button" role="tab" class="inv-tab active" aria-selected="true" aria-controls="groceries">Envanter <b id="itemCount">0</b></button>
+      <button id="invTabFish" type="button" role="tab" class="inv-tab" aria-selected="false" aria-controls="bag">Av Defteri <b id="total">0</b></button>
+    </div>
+    <span id="cash" class="inv-cash">50 para</span>
+  </header>
+  <div id="groceries" role="tabpanel" aria-labelledby="invTabItems"></div>
+  <div id="bag" role="tabpanel" aria-labelledby="invTabFish" hidden><small>Tür · Toplam av · En ağır balık</small><div id="species"></div></div>
+</div>
 <div id="hotbarWrap">
 <div id="throwMeter" hidden role="meter" aria-label="Fırlatma gücü" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="throwFill"></div></div>
 <div id="hotbarHint" hidden></div>
 <div id="hotbar" role="toolbar" aria-label="Hızlı envanter yuvaları"></div>
 </div>
-<div id="station">
-<div><div id="fishHint" role="status"></div><div id="meter" hidden><div id="fill"></div></div></div>
-<button id="cast"><kbd>Q</kbd><span id="castText">Oltayı at</span></button>
-<button id="cancel" title="Oltayı topla (R)" aria-label="Oltayı topla" hidden>×</button>
-</div></div>
+</div>
 <div id="notice"></div>
 <div id="controls"><div><button data-key="KeyA">←</button><button data-key="KeyD">→</button></div><div><button data-key="KeyS">↓</button><button data-key="Space">■</button><button data-key="KeyW">↑</button></div></div>
 </div>
@@ -1141,6 +1109,16 @@ body.inCinematic #skipCinematic{opacity:1;visibility:visible;pointer-events:auto
           <option value="chaotic">Kaotik (How to Fish)</option>
         </select>
       </label>
+      <label class="physics-row" for="fishingUiStyle">
+        <span>Balık tutma arayüz tarzı</span>
+        <select id="fishingUiStyle">
+          <option value="compass">Pirinç Pusula Halkası</option>
+          <option value="tube">Dikey Su Tüpü</option>
+          <option value="arc">Kavisli Ufuk Yayı</option>
+          <option value="diegetic">Saf Diegetik Halka</option>
+        </select>
+      </label>
+      <div id="fishingUiStyleDesc" class="mode-desc"></div>
     </div>
 
     <div id="paneAudio" class="tab-panel" role="tabpanel" aria-labelledby="tabAudio" data-tab-panel="audio" hidden>
@@ -1197,13 +1175,14 @@ body.inCinematic #skipCinematic{opacity:1;visibility:visible;pointer-events:auto
         <div class="row">Yürü / Koş / Atla<span><kbd>WASD</kbd><kbd>Shift</kbd><kbd>Space</kbd></span></div>
         <div class="row">Eğil / Kenar kilidi<kbd>X</kbd></div>
         <div class="row">Bakış<span>Fare sürükle / Ok tuşları</span></div>
-        <div class="row">Etkileşim / Yerden &amp; Raftan al<kbd>E</kbd></div>
-        <div class="row">Kancadaki balığı bırak / Olta al-kaldır<kbd>F</kbd></div>
-        <div class="row">Yuvaya koy / Yuva seç<span><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd><kbd>4</kbd></span></div>
-        <div class="row">Çanta / Envanter<span><kbd>Tab</kbd><kbd>I</kbd></span></div>
+        <div class="row">Etkileşim / Eşya al<kbd>E</kbd></div>
+        <div class="row">Balığı bırak / Oltayı al veya kaldır<kbd>F</kbd></div>
+        <div class="row">Yuvaya koy / Yuva seç<kbd>1–4</kbd></div>
+        <div class="row">Envanter / Av Defteri<span><kbd>Tab</kbd><kbd>I</kbd></span></div>
+        <div class="row">Av Defteri<kbd>J</kbd></div>
         <div class="row">Bırak / Basılı tut fırlat<kbd>Q</kbd></div>
         <div class="row">Eşya kullan (ye / iç)<span>Sol tık / <kbd>R</kbd></span></div>
-        <div class="row">At / Tak / Sar<span>Sol tık veya <kbd>Q</kbd></span></div>
+        <div class="row">Olta at / tak / çek<span>Sol tık / <kbd>Q</kbd></span></div>
         <div class="row">Oltayı topla<kbd>R</kbd></div>
         <div class="row">Fren<kbd>Space</kbd></div>
         <div class="row">Çevreye bak / Yaklaş<span>Sürükle / Tekerlek</span></div>

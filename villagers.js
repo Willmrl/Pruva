@@ -40,7 +40,10 @@ function villager(scene,model,site,dx,dy,dz,yaw,radius,phase){
   const root=new T.Group()
   root.name=name
   root.userData={height,kg}
-  root.position.copy(scene.getObjectByName(site).position)
+  const anchor=scene.getObjectByName(site)??(site==='Ahmek'?scene.getObjectByName('Ada Firini'):null)
+  if(anchor)root.position.copy(anchor.position)
+  else if(site==='Ahmek')root.position.set(-64,9,-107)
+  else throw new Error('Missing villager site: '+site)
   root.position.x+=dx
   root.position.y+=dy
   root.position.z+=dz
@@ -112,14 +115,17 @@ function villager(scene,model,site,dx,dy,dz,yaw,radius,phase){
 export function villagers(scene){
   // Keep the miller's feet on the flagstones and clear of the rotating sails.
   const miller=villager(scene,models[0],'Yel Degirmeni',.43,-.006,4.42,.4,.29,0)
-  // Beside the bakery counter, clear of the central rug and doorway.
-  const baker=villager(scene,models[1],'Ada Firini',-2.02,.069,.47,.62,.35,1.7)
+  const bakerModel={...models[1],name:'Ahmet'}
+  const {dx,dy,dz,yaw}=scene.userData.bakery?.getAhmetSpot()??{dx:-1.55,dy:.069,dz:-1.08,yaw:.08}
+  const baker=villager(scene,bakerModel,'Ahmek',dx,dy,dz,yaw,.32,1.7)
   function update(time,camera,range){
     miller(time,camera,range)
     baker(time,camera,range)
   }
   update.millerInfo=miller.info
   update.setMillerTalking=miller.setTalking
+  update.bakerInfo=baker.info
+  update.setBakerTalking=baker.setTalking
   return update
 }
 

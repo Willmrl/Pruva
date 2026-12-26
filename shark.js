@@ -68,17 +68,20 @@ export function createShark(scene,player,state,{alert,bite}){
     color:0xebffff,transparent:true,depthWrite:false,side:T.DoubleSide
   }))
   wake.geometry.rotateX(-Math.PI/2)
-  const drops=new T.BufferAttribute(new Float32Array(24*3),3)
+  const burstDuration=.62
+  const drops=new T.BufferAttribute(new Float32Array(42*3),3)
   const spray=new T.Points(new T.BufferGeometry().setAttribute('position',drops),
-    new T.PointsMaterial({color:0xffffff,size:.093,transparent:true,depthWrite:false}))
+    new T.PointsMaterial({color:0xf1ffff,size:.12,transparent:true,depthWrite:false}))
   spray.frustumCulled=false
   scene.add(mesh,wake,spray)
   let mode='',dist=Infinity,yaw=0,side=1,phase=0,cooldown=0,dive=0,splash=0
   let depth=.54,retry=0
+  let dryTimer=0
   function despawn(){
     mode=''
     dist=Infinity
     phase=cooldown=dive=splash=retry=0
+    dryTimer=0
     depth=.54
     mesh.visible=wake.visible=spray.visible=false
     mesh.rotation.set(0,0,0,'YXZ')
@@ -86,9 +89,10 @@ export function createShark(scene,player,state,{alert,bite}){
   despawn()
   function update(dt,t,paused){
     if(paused)return
-    const wet=player.active&&player.wet,target=player.pos
+    const inSea=!!(player.active&&(player.wet||player.inSea))
+    const target=player.pos
     if(!mode){
-      if(!wet||player.wetTime<4){retry=0;return}
+      if(!inSea||player.wetTime<4){retry=0;return}
       if(retry>0){retry-=dt;return}
       if(!spawnPoint(target,state,p)){retry=.5;return}
       mode='approach'
@@ -97,7 +101,17 @@ export function createShark(scene,player,state,{alert,bite}){
       yaw=Math.atan2(target.x-p.x,target.z-p.z)+side*.38
       alert()
     }
-    if(!wet)mode='retreat'
+    const resuming=mode==='retreat'&&inSea&&dive<1.85
+    if(resuming){
+      mode='approach'
+      dive=dryTimer=0
+    }else if(mode!=='retreat'){
+      if(inSea)dryTimer=0
+      else{
+        dryTimer+=dt
+        if(dryTimer>=.75)mode='retreat'
+      }
+    }
     const dx=target.x-p.x,dz=target.z-p.z
     dist=Math.hypot(dx,dz)
     cooldown=Math.max(0,cooldown-dt)
@@ -108,7 +122,7 @@ export function createShark(scene,player,state,{alert,bite}){
       turn=side*1.18
       speed=5
     }else{
-      if(mode==='approach'&&dist<10)mode='circle'
+      if(!resuming&&mode==='approach'&&dist<10)mode='circle'
       if(mode==='circle'&&dist>13)mode='approach'
       if(mode==='circle'&&dist<6.5&&cooldown<.45)mode='lunge'
       // Carry through the bite before banking back for another pass.
@@ -138,24 +152,28 @@ export function createShark(scene,player,state,{alert,bite}){
     wake.scale.set(.33+.038*Math.sin(phase),1,.85)
     wake.material.opacity=.36*(1-Math.min(1,dive/.8))
 
-    if(mode==='lunge'&&wet&&dist<=2.3&&cooldown===0){
+    if(mode==='lunge'&&inSea&&dist<=2.4&&cooldown===0&&target.y-height(target.x,target.z,t)<1.45){
       mode='circle'
       cooldown=1.8
-      splash=.46
+      splash=burstDuration
       spray.position.set(target.x,height(target.x,target.z,t),target.z)
       bite(34)
     }
     if(splash>0){
       splash=Math.max(0,splash-dt)
-      const u=1-splash/.46
+      const u=1-splash/burstDuration
       spray.visible=splash>0
       spray.material.opacity=1-u*u
       for(let i=0;i<drops.count;i++){
-        const r=.13+u*(.55+i%5*.18)
-        drops.setXYZ(i,r*Math.cos(i*2.4),u*(2+i%7*.38-3.8*u),r*Math.sin(i*2.4))
+        const r=.15+u*(.72+i%5*.27)
+        drops.setXYZ(i,r*Math.cos(i*2.4),u*(2.8+i%7*.48-5.7*u),r*Math.sin(i*2.4))
       }
       drops.needsUpdate=true
     }
   }
-  return {update,reset:despawn,despawn,get active(){return !!mode},get dist(){return dist}}
+  return {
+    update,reset:despawn,despawn,
+    get active(){return !!mode},get dist(){return dist},
+    get mode(){return mode},get dryTimer(){return dryTimer}
+  }
 }

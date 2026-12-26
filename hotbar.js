@@ -2,6 +2,7 @@ import ship from './models/market-ship.json'
 import {species,createFish,portrait} from './fish.js'
 import {el,toast} from './hud.js'
 import {fishValue} from './market.js'
+import {BAKERY_PRODUCTS,drawBakeryIcon} from './bakery.js'
 
 const STORAGE_KEY='pruva.hotbar.v1'
 const SLOTS=4
@@ -244,8 +245,11 @@ function getIconUrl(id){
   const canvas=document.createElement('canvas')
   canvas.width=128;canvas.height=128
   const ctx=canvas.getContext('2d')
+  if(!ctx)return ''
   if(id==='rod'){
     drawRodIcon(ctx)
+  }else if(id.startsWith('bakery:')){
+    drawBakeryIcon(ctx,id.slice(7))
   }else if(id.startsWith('grocery:')){
     drawGroceryIcon(ctx,itemMeta(id).code)
   }else if(id.startsWith('fish:')){
@@ -270,6 +274,13 @@ export function itemMeta(id){
   if(typeof id!=='string')return null
   if(id==='rod'){
     return {id,name:'Olta',category:'tool',locked:true,heal:0,verb:''}
+  }
+  if(id.startsWith('bakery:')){
+    const code=id.slice(7)
+    const entry=Object.hasOwn(BAKERY_PRODUCTS,code)?BAKERY_PRODUCTS[code]:null
+    if(!entry)return null
+    return {id,code,name:entry.name,category:'bakery',edible:true,heal:entry.heal,
+      verb:entry.verb||'yedin',weight:entry.weight,color:entry.color}
   }
   if(id.startsWith('grocery:')){
     const code=id==='grocery:bread'?'loaf':id.slice(8)
@@ -297,6 +308,9 @@ function makeEntry(id,count,weights){
   if(meta.category==='fish'){
     const type=species[meta.speciesIndex],mid=(type.min+type.max)/2
     entry.weights=Array.from({length:count},(_,i)=>Number.isFinite(weights?.[i])?weights[i]:mid)
+  }else if(meta.category==='bakery'){
+    entry.weights=Array.from({length:count},(_,i)=>
+      Number.isFinite(weights?.[i])&&weights[i]>0?weights[i]:meta.weight)
   }else if(meta.category==='grocery'&&Array.isArray(weights)&&weights.some(Number.isFinite)){
     entry.weights=Array.from({length:count},(_,i)=>Number.isFinite(weights[i])?weights[i]:null)
   }
@@ -323,6 +337,7 @@ export function createHotbar(opts={}){
   let hoveredBagId=null
   let dragSource=null
   let looseHint=null
+  let activeTab='items'
 
   function normalize(){
     // Ensure Olta always exists once somewhere (default Slot 1)
@@ -526,7 +541,7 @@ export function createHotbar(opts={}){
     return true
   }
 
-  function popSelectedOne(){
+  function popSelectedOne(onRemoved){
     const entry=getActiveEntry()
     if(!entry)return null
     const meta=itemMeta(entry.id)
@@ -535,15 +550,16 @@ export function createHotbar(opts={}){
     if(--entry.count===0)slots[selected]=null
     save()
     render()
+    // Start eating before notifying the hand that the last item is gone.
+    onRemoved?.(meta)
     if(!slots[selected]||entry.weights)notifyEquip()
     return {id:entry.id,meta,weight}
   }
 
   function consumeSelected(){
-    if(getActiveItem()?.category!=='grocery')return null
-    const {meta}=popSelectedOne()
-    onConsume?.(meta)
-    return meta
+    const category=getActiveItem()?.category
+    if(category!=='grocery'&&category!=='bakery')return null
+    return popSelectedOne(onConsume).meta
   }
 
   function dropSelected(){
@@ -595,6 +611,8 @@ export function createHotbar(opts={}){
   const packBtn=el('pack')
   const packCount=el('itemCount')
   const groceriesList=el('groceries')
+  const bagEl=el('bag')
+  const itemsTab=el('invTabItems'),fishTab=el('invTabFish')
 
   const slotEls=[]
   function buildHotbarDOM(){
@@ -639,7 +657,7 @@ export function createHotbar(opts={}){
       btn.addEventListener('dragend',()=>{
         dragSource=null
         btn.classList.remove('dragging')
-        for(const s of slotEls)s.classList.remove('drop-target')
+        for(const {btn} of slotEls)btn.classList.remove('drop-target')
       })
       btn.addEventListener('dragover',e=>{
         if(!dragSource)return
@@ -737,7 +755,7 @@ export function createHotbar(opts={}){
       })
       card.addEventListener('dragend',()=>{
         dragSource=null
-        for(const s of slotEls)s.classList.remove('drop-target')
+        for(const {btn} of slotEls)btn.classList.remove('drop-target')
       })
       grid.append(card)
     }
@@ -774,31 +792,34 @@ export function createHotbar(opts={}){
 
   function setLooseHint(item){
     looseHint=item
-    if(!hint)return
-    const active=item||getActiveItem()
-    hint.hidden=!active||active.locked
-    if(hint.hidden)return
-    const parts=[]
-    if(active.category==='grocery'){
-      parts.push(`<kbd>Sol Tık</kbd>/<kbd>R</kbd> ${active.verb==='içtin'?'İç':'Ye'} (+${active.heal} Can)`)
-    }
-    if(item)parts.push('<kbd>1–4</kbd> Yuvaya koy')
-    parts.push('<kbd>Q</kbd> Bırak / Tut Fırlat')
-    if(active.category==='fish')parts.push('Balıkçıda <kbd>E</kbd> sat')
-    hint.innerHTML=parts.map(part=>`<span>${part}</span>`).join(' · ')
+    if(hint)hint.hidden=true
   }
 
-  function toggleBackpack(open){
+  function setBackpackTab(tab){
+    activeTab=tab==='fish'?'fish':'items'
+    hoveredBagId=null
+    if(groceriesList)groceriesList.hidden=activeTab!=='items'
+    if(bagEl)bagEl.hidden=activeTab!=='fish'
+    for(const [button,key] of [[itemsTab,'items'],[fishTab,'fish']]){
+      button?.classList.toggle('active',activeTab===key)
+      button?.setAttribute('aria-selected',String(activeTab===key))
+    }
+    el('bagButton')?.setAttribute('aria-expanded',String(!!packPanel&&!packPanel.hidden&&activeTab==='fish'))
+  }
+
+  function toggleBackpack(open,tab){
     if(!packPanel)return false
-    const next=open===undefined?packPanel.hidden:Boolean(open)
+    const switching=tab!==undefined&&tab!==activeTab
+    const next=open===undefined?packPanel.hidden||switching:Boolean(open)
     packPanel.hidden=!next
     packBtn?.setAttribute('aria-expanded',String(next))
-    if(next){
-      const bagEl=el('bag')
-      if(bagEl)bagEl.hidden=true
+    // Legacy templates toggle a separate catch log after closing the inventory.
+    if(next||tab!==undefined)setBackpackTab(tab??activeTab)
+    if(!next&&activeTab==='fish'){
       el('bagButton')?.setAttribute('aria-expanded','false')
-      renderBackpack()
+      if(bagEl&&packPanel.contains?.(bagEl)===false)bagEl.hidden=true
     }
+    if(next)renderBackpack()
     return next
   }
 
@@ -832,9 +853,12 @@ export function createHotbar(opts={}){
   }
 
   packBtn?.addEventListener('click',()=>toggleBackpack())
+  itemsTab?.addEventListener('click',()=>setBackpackTab('items'))
+  fishTab?.addEventListener('click',()=>setBackpackTab('fish'))
 
   buildHotbarDOM()
   load()
+  setBackpackTab(activeTab)
   render()
 
   return {
@@ -843,7 +867,7 @@ export function createHotbar(opts={}){
     cycle,
     handleNumberKey,
     addItem,
-    putIntoSlot,popSelectedOne,setLooseHint,inspectFish,removeAllFish,
+    putIntoSlot,popSelectedOne:()=>popSelectedOne(),setLooseHint,inspectFish,removeAllFish,
     countFish:()=>inspectFish().count,
     consumeSelected,
     dropSelected,
@@ -851,6 +875,8 @@ export function createHotbar(opts={}){
     swapSlots,
     assignFromBag,
     toggleBackpack,
+    setBackpackTab,
+    getActiveTab:()=>activeTab,
     getActiveItem,
     getSelected:()=>selected,
     getSlots:()=>slots.map(copyEntry),

@@ -1,5 +1,6 @@
 import * as T from 'three'
 import {buildProductMesh,buildFishMesh} from './handItem.js'
+import {BAKERY_PRODUCTS,buildBakeryItemMesh} from './bakery.js'
 import {height} from './ocean.js'
 import {species} from './fish.js'
 import ship from './models/market-ship.json'
@@ -19,18 +20,36 @@ const alongX=new T.Quaternion().setFromAxisAngle(new T.Vector3(0,0,1),-Math.PI/2
 // product cylinders stand on Y. The group origin is the centre of both.
 function describeItem(id,weight){
   if(typeof id!=='string')return null
-  const fish=id.startsWith('fish:')
+  const fish=id.startsWith('fish:'),bakery=id.startsWith('bakery:')
   const speciesIndex=fish?Number(id.slice(5)):null
-  const code=id.startsWith('grocery:')?id.slice(8):null
-  const type=species[speciesIndex],product=ship.products[code==='bread'?'loaf':code]
-  if(fish ? !type||id.length===5 : !Array.isArray(product))return null
-  const category=fish?'fish':'grocery'
-  const [name,kind]=fish?[type.name,'fish']:product
-  if(!Number.isFinite(weight)||weight<=0){
-    weight=fish?(type.min+type.max)/2:code==='melon'?1.65:masses[kind]??.3
+  const code=bakery?id.slice(7):id.startsWith('grocery:')?id.slice(8):null
+  const category=fish?'fish':bakery?'bakery':'grocery'
+  const validWeight=Number.isFinite(weight)&&weight>0
+  let name,kind,mass,mesh
+  if(bakery){
+    const bakeryMeta=Object.hasOwn(BAKERY_PRODUCTS,code)?BAKERY_PRODUCTS[code]:null
+    if(!bakeryMeta)return null
+    name=bakeryMeta.name
+    kind='bakery'
+    if(!validWeight)weight=bakeryMeta.weight
+    mass=clamp(weight*1.1,.16,2.5)
+    mesh=buildBakeryItemMesh(code,true)
+  }else if(fish){
+    const type=species[speciesIndex]
+    if(!type||id.length===5)return null
+    name=type.name
+    kind='fish'
+    if(!validWeight)weight=(type.min+type.max)/2
+    mass=clamp(weight*.7,.35,6)
+    mesh=buildFishMesh(speciesIndex,weight,true)
+  }else{
+    const product=ship.products[code==='bread'?'loaf':code]
+    if(!Array.isArray(product))return null
+    ;[name,kind]=product
+    if(!validWeight)weight=code==='melon'?1.65:masses[kind]??.3
+    mass=clamp(weight,.1,6)
+    mesh=buildProductMesh(code,true)
   }
-  const mass=fish?clamp(weight*.7,.35,6):clamp(weight,.1,6)
-  const mesh=fish?buildFishMesh(speciesIndex,weight,true):buildProductMesh(code,true)
   const halfExtents=new T.Box3().setFromObject(mesh).getSize(new T.Vector3()).multiplyScalar(.5)
   const {x,y,z}=halfExtents
   let shape='cuboid',radius=Math.max(x,z),halfHeight=y
@@ -38,9 +57,14 @@ function describeItem(id,weight){
     shape='capsule'
     radius=Math.max(.02,(y+z)/2)
     halfHeight=Math.max(.01,x-radius)
-  }else if(kind==='fruit'){
+  }else if(bakery&&(code==='simit'||code==='sutlac')){
+    shape='cylinder'
+    halfHeight=Math.max(.02,y)
+  }else if(kind==='fruit'||(bakery&&code==='pogaca')){
     shape='ball'
     radius=(x+y+z)/3
+  }else if(bakery){
+    halfExtents.clampScalar(.025,Infinity)
   }else if(['bottle','jar','can'].includes(kind))shape='cylinder'
   return {id,name,category,code,speciesIndex,kind,weight,mass,shape,halfExtents,radius,halfHeight,mesh}
 }

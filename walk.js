@@ -18,17 +18,19 @@ function wrapAngle(a){
 }
 
 export function explorer(scene,boat,state,keys,beep,stepSound,{
-  isNearMiller,onTalkMiller,aimWorldItem,takeWorldItem,isHooked
+  isNearMiller,onTalkMiller,isNearBaker,onTalkBaker,aimBakeryItem,takeBakeryItem,
+  aimWorldItem,takeWorldItem,isHooked
 }={}){
   const walker=createWalker(scene)
   const placeLabel=el('place'),deckButton=el('deck'),returnLabel=el('returnLabel')
   const status=el('hud').dataset
   const feet=V()
   const reticle=el('reticle')
-  let floor=1.55,product=null,worldItem=null
+  let floor=1.55,product=null,bakeryItem=null,worldItem=null
   function clearTarget(){
-    product=worldItem=null
+    product=bakeryItem=worldItem=null
     boat.userData.shop?.aim(null)
+    aimBakeryItem?.(null)
     aimWorldItem?.(null)
     reticle.classList.remove('target')
   }
@@ -40,7 +42,7 @@ export function explorer(scene,boat,state,keys,beep,stepSound,{
   function fishingDeck(){
     return !deck||!state.spec.platform||(floor===1.55&&shipPosition().z>11.55)
   }
-  let wetTime=0,jolt=0
+  let wetTime=0,dryResetTimer=0,jolt=0
   const view={x:0,z:0,yaw:0,v:0,rudder:0,boat:state}
 
   let active=false,deck=false,grounded=false,wet=false,wading=false
@@ -127,7 +129,7 @@ export function explorer(scene,boat,state,keys,beep,stepSound,{
   function embark(){
     floor=state.spec.deckY
     clearTarget()
-    wetTime=jolt=0
+    wetTime=dryResetTimer=jolt=0
     nearTower=null
     active=deck=grounded=true
     wet=wading=crouch=false
@@ -168,10 +170,15 @@ export function explorer(scene,boat,state,keys,beep,stepSound,{
     visualY=y
     return true
   }
+  function isInSeaZone(){
+    return active&&(wet||(!deck&&!grounded&&!tower&&surfaceAt(feet.x,feet.z)<-.52))
+  }
+  const canTalkBaker=()=>grounded&&!deck&&!tower&&!wet&&onTalkBaker&&isNearBaker?.(feet,3.3)
   const canTalk=()=>grounded&&!tower&&!wet&&onTalkMiller&&isNearMiller?.(feet,3.2)
   function interaction(){
     if(!active)return 'Güverteye in'
     if(deck&&state.spec.platform&&product)return product+' al'
+    if(bakeryItem)return bakeryItem.label||bakeryItem.name+' al'
     if(worldItem)return worldItem.label||worldItem.name+' al'
     if(deck&&state.spec.platform&&!atHelm())return ''
     if(deck)return 'Dümene dön'
@@ -180,6 +187,7 @@ export function explorer(scene,boat,state,keys,beep,stepSound,{
     if(offer)return offer
     const door=grounded&&!deck&&!tower?nearbyDoor(feet):null
     if(door)return door.open?'Kapıyı kapat':'Kapıyı aç'
+    if(canTalkBaker())return 'Ahmet ile konuş'
     if(canTalk())return 'Konuş'
     if(nearTower)return 'Fenere çık'
     if(aboard()<state.spec.boardingRange)return 'Tekneye çık'
@@ -188,24 +196,29 @@ export function explorer(scene,boat,state,keys,beep,stepSound,{
 
   function use(){
     if(!active){embark();return}
-    if((deck&&product)||worldItem){
+    if((deck&&product)||bakeryItem||worldItem){
       if(isHooked?.()){
         toast('Önce F ile balığı kancadan bırak')
         return 'inline'
       }
-      const result=deck&&product?boat.userData.shop.take():takeWorldItem?.(worldItem.uid)
+      const result=deck&&product?boat.userData.shop.take():
+        bakeryItem?takeBakeryItem?.():takeWorldItem?.(worldItem.uid)
       if(result!=='blocked'){
         clearTarget()
         beep(580,920,.08)
       }
       return 'inline'
     }
-    if(deck){active=deck=false;wetTime=jolt=0;walker.hide();return}
+    if(deck){active=deck=false;wetTime=dryResetTimer=jolt=0;walker.hide();return}
     if(grounded&&!tower&&service(feet)){toast(trade(feet));return 'inline'}
     const door=grounded&&!deck&&!tower?nearbyDoor(feet):null
     if(door){
       toggleDoor(door)
       playStep('door',1)
+      return 'inline'
+    }
+    if(canTalkBaker()){
+      onTalkBaker(getPlayerPose())
       return 'inline'
     }
     if(canTalk()){
@@ -222,7 +235,7 @@ export function explorer(scene,boat,state,keys,beep,stepSound,{
       grounded=false
     }else if(nearTower){
       wet=wading=false
-      wetTime=0
+      wetTime=dryResetTimer=0
       tower=nearTower
       balconyAngle=.16
       balconyVel=0
@@ -457,6 +470,7 @@ export function explorer(scene,boat,state,keys,beep,stepSound,{
         }
         springV-=1.6
         playStep(wasWet?'splash':'jump',1)
+        if(wasWet)walker.emitSplash?.(feet.x,feet.z,.95)
       }
     }
     if(jumpBuffer>0)jumpBuffer=Math.max(0,jumpBuffer-dt)
@@ -660,12 +674,14 @@ export function explorer(scene,boat,state,keys,beep,stepSound,{
     const ground=onTree?treeSup.y:baseGround
     const waveY=height(feet.x,feet.z,t)
 
+    const prevVert=vertical
     const deepWater=!aboveDeck && ground<-.52
     const enteringSwim=deepWater && ((wet && feet.y<=waveY+.18) || (!wet && feet.y<=.02 && vertical<=0))
     const leavingSwim=wet && !deepWater && ground>-.48
 
     if(enteringSwim && !leavingSwim){
       if(!wet){
+        walker.emitSplash?.(feet.x,feet.z,clamp(Math.abs(prevVert)/4.5,.75,1.85))
         playStep('splash',clamp(Math.abs(vertical)/7,.4,1))
         crouch=false
       }
@@ -677,7 +693,6 @@ export function explorer(scene,boat,state,keys,beep,stepSound,{
       surfaceKind='swim'
     }else{
       const wasGrounded=grounded
-      const prevVert=vertical
       wet=false
       // Variable jump height: heavier gravity when releasing Space mid-ascent
       const gravity=(!grounded && vertical>1.6 && !jumpHeld)?32:18.4
@@ -704,6 +719,9 @@ export function explorer(scene,boat,state,keys,beep,stepSound,{
         if(deck&&!ship)floor=state.spec.deckY
         wading=!aboveDeck && !onTree && baseGround<=.04 && baseGround>=-.52
         surfaceKind=aboveDeck?'wood':onTree?treeSup.kind:wading?'wade':info.kind
+        if(!wasGrounded&&wading&&prevVert<-1.8){
+          walker.emitSplash?.(feet.x,feet.z,clamp(Math.abs(prevVert)/7,.35,.95))
+        }
         if(!wasGrounded && prevVert<-2.4){
           const impact=clamp(Math.abs(prevVert)/10,.25,1)
           springV-=clamp(Math.abs(prevVert)*.38,.55,3.4)
@@ -749,12 +767,19 @@ export function explorer(scene,boat,state,keys,beep,stepSound,{
 
   const eyePos=V(), pivotPos=V(), lookDir=V(), camPos=V(), lookAtPos=V()
 
-  function update(dt,t,camera,locked,fishingActive=false){
+  function update(dt,t,camera,locked,fishingActive=false,env){
     forceFirstPerson=fishingActive
     const n=Math.max(1,Math.ceil(dt*90))
+    const stepDt=dt/n
     for(let i=0;i<n;i++){
-      step(dt/n,t,locked)
-      wetTime=active&&wet?wetTime+dt/n:0
+      step(stepDt,t,locked)
+      if(isInSeaZone()){
+        wetTime+=stepDt
+        dryResetTimer=0
+      }else{
+        dryResetTimer+=stepDt
+        if(dryResetTimer>=.65)wetTime=0
+      }
     }
 
     // Footstep & swim stroke audio cadence
@@ -764,6 +789,7 @@ export function explorer(scene,boat,state,keys,beep,stepSound,{
         lastStepIndex=idx
         const intensity=crouch?.35:clamp(speed/6.5,.45,1)
         playStep(surfaceKind,intensity)
+        if(wading&&speed>.8)walker.emitSplash?.(feet.x,feet.z,.32)
       }
     }else if(tower && speed>.4){
       const idx=Math.floor(stridePhase/Math.PI)
@@ -771,11 +797,12 @@ export function explorer(scene,boat,state,keys,beep,stepSound,{
         lastStepIndex=idx
         playStep('stone',.55)
       }
-    }else if(wet && speed>1.1){
+    }else if(wet && speed>.85){
       const idx=Math.floor(swimPhase/Math.PI)
       if(idx!==lastSwimStroke){
         lastSwimStroke=idx
         playStep('swim',clamp(speed/5,.4,.95))
+        walker.emitSplash?.(feet.x,feet.z,clamp(.32+speed*.06,.35,.7))
       }
     }
 
@@ -895,7 +922,7 @@ export function explorer(scene,boat,state,keys,beep,stepSound,{
       mantleProgress:mantle?clamp(mantle.t/mantle.dur,0,1):0,
       bank,
       squash:clamp(-springY*5,0,1),
-      vertical,waveY,onTower:!!tower
+      vertical,waveY,onTower:!!tower,env
     })
 
     // Sync compass/minimap state & island discovery
@@ -912,8 +939,10 @@ export function explorer(scene,boat,state,keys,beep,stepSound,{
 
     // Update HUD labels & semantic state attributes
     product=boat.userData.shop?.aim(onboard&&floor===1.55&&rel.z<9&&grounded?camera:null)
-    worldItem=aimWorldItem?.(active&&!tower&&!product?camera:null)??null
-    reticle.classList.toggle('target',!!(product||worldItem))
+    const canAim=active&&!tower&&!product
+    bakeryItem=aimBakeryItem?.(canAim&&!wet?camera:null)??null
+    worldItem=aimWorldItem?.(canAim&&!bakeryItem?camera:null)??null
+    reticle.classList.toggle('target',!!(product||bakeryItem||worldItem))
     const place=onboard?deckArea(rel.x,rel.z,floor):deck?'Kıç güvertesi':tower?'Fener balkonu':wet?'Yüzme':wading?nearest+' · Sığ su':nearest
     const range=Math.round(aboard())
     const title=deck?place:place+' · Tekne '+range+' m'
@@ -932,11 +961,16 @@ export function explorer(scene,boat,state,keys,beep,stepSound,{
 
   return {
     get active(){return active},
+    get inTower(){return !!tower},
     get canFish(){return active&&grounded&&!wet&&!tower&&!mantle&&fishingDeck()},
     get fishingDeck(){return fishingDeck()},
     get wet(){return wet},
+    get inSea(){return isInSeaZone()},
     get pos(){return feet},
     get wetTime(){return wetTime},
+    emitSplash:walker.emitSplash,
+    setWaterEffects:walker.setEffects,
+    getWaterFoamInfo:walker.getWaterFoamInfo,
     addJolt(amount=1){jolt=Math.max(jolt,amount)},
     get wading(){return wading},
     get deck(){return deck},
@@ -959,7 +993,7 @@ export function explorer(scene,boat,state,keys,beep,stepSound,{
     focusWater:()=>{pitch=clamp(pitch,-.39,-.14)},
     reset(){
       clearTarget()
-      wetTime=jolt=0
+      wetTime=dryResetTimer=jolt=0
       active=deck=wet=wading=crouch=false
       mantle=tower=nearTower=null
       vx=vz=speed=vertical=0

@@ -1,5 +1,7 @@
 import * as T from 'three'
 import {kit,V} from './mesh.js'
+import {createWaterFoam} from './waterFoam.js'
+import {height} from './ocean.js'
 
 const {damp,clamp}=T.MathUtils
 
@@ -109,18 +111,7 @@ export function createWalker(scene){
   root.visible=false
   scene.add(root)
 
-  // Subtle expanding water ripple rings for wading and swimming.
-  const ripples=[0,1,2].map(()=>{
-    const ring=new T.Mesh(
-      new T.RingGeometry(.76,1,36).rotateX(-Math.PI/2),
-      new T.MeshBasicMaterial({color:0xf2ffff,transparent:true,opacity:0,side:T.DoubleSide,depthWrite:false})
-    )
-    ring.visible=false
-    ring.renderOrder=4
-    scene.add(ring)
-    return ring
-  })
-  let rippleClock=0
+  const waterFoam=createWaterFoam(scene,{height})
 
   // Smoothed pose parameters
   const pose={
@@ -136,29 +127,14 @@ export function createWalker(scene){
       visible,x,y,z,facingYaw,lookYaw,lookPitch,
       speed,maxSpeed,stride,swimPhase,
       grounded,wet,wading,crouchBlend,mantleProgress,
-      bank,squash,vertical,waveY,onTower
+      bank,squash,vertical,onTower
     }=info
 
     root.visible=visible
     root.position.set(x,y,z)
     root.rotation.set(0,-facingYaw,0,'YXZ')
 
-    // Water ripples render even in 1st-person when wading or swimming.
-    const showRipples=(wet||wading)&&(visible||true)
-    if(showRipples){
-      rippleClock+=dt*(wet?(.75+speed*.18):(.45+speed*.26))
-      ripples.forEach((ring,i)=>{
-        const u=(rippleClock+i/3)%1
-        ring.visible=true
-        ring.position.set(x,waveY+.055,z)
-        const baseR=wet?.42:.28
-        ring.scale.setScalar(baseR+u*(wet?1.55:1.05))
-        ring.material.opacity=(1-u)*(wet?.55:.42)*Math.min(1,.35+speed*.25)
-      })
-    }else{
-      for(const ring of ripples)ring.visible=false
-    }
-
+    waterFoam.update(dt,t,info,info.env)
     if(!visible)return
 
     const moveRatio=clamp(speed/Math.max(1,maxSpeed),0,1.25)
@@ -283,8 +259,13 @@ export function createWalker(scene){
 
   function hide(){
     root.visible=false
-    for(const ring of ripples)ring.visible=false
+    waterFoam.hide()
   }
 
-  return {root,update,hide}
+  return {
+    root,update,hide,
+    emitSplash:waterFoam.emitSplash,
+    setEffects:waterFoam.setEffects,
+    getWaterFoamInfo:waterFoam.getDebugInfo
+  }
 }

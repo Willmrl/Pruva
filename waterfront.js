@@ -1,6 +1,7 @@
 import * as T from 'three'
 import {finish} from './mesh.js'
 import {buildDoors} from './doors.js'
+import {buildAhmekBakery} from './bakery.js'
 import {radar} from './market.js'
 import blocks from './models/fener.json'
 import hits from './models/fener-hits.json'
@@ -50,10 +51,16 @@ export function waterfront(scene){
   scene.add(lamp)
   scene.userData.updateRoom=pos=>{
     const room=houses.find(([,x,y,z])=>Math.abs(pos.x-x)<4.3&&Math.abs(pos.z-z)<4.5&&pos.y<y+4.4)
-    lamp.intensity=room?8*Math.min(1,(4.5-Math.abs(pos.z-room[3]))*.72):0
+    const intensity=room?.[0]==='Ada Firini'?2.2:8
+    lamp.intensity=room?intensity*Math.min(1,(4.5-Math.abs(pos.z-room[3]))*.72):0
     if(room)lamp.position.set(room[1],room[2]+2.65,room[3]+.56)
   }
   blocks.concat(islets[0]).forEach(([name,x,y,z,parts],i)=>{
+    if(i===5){
+      const bakery=buildAhmekBakery(scene,x,y,z)
+      scene.userData.bakery=bakery
+      return
+    }
     const pos=[],col=[],idx=[]
     for(const [rgb,coords,faces] of parts){
       const tint=new T.Color(rgb)
@@ -95,8 +102,7 @@ export function waterfront(scene){
       wall(2.66*s,3.08,3.12,.37)
       solid(x+2.72*s,z+3.46,1.18,.32,y+.77,y+1.03,false,'stone',true)
       solidCyl(x+s*3.3,z+2.34,.4,y+.07,y+.77,'stone')
-      if(i===5)furniture(s*3,.36,1.09,1.16,.905)
-      else if(i===6)furniture(s*3.22,0,.71,2.15,.4)
+      if(i===6)furniture(s*3.22,0,.71,2.15,.4)
       else furniture(s*3.13,-1.94,1.24,.64,2.4)
     }
     if(i>=5){

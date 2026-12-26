@@ -68,7 +68,7 @@ export function rodView(){
   grip.add(line)
   const up=V(0,1,0),a=V(),delta=V(),tip=V()
   const sway=createViewInertia()
-  function pose(dt,t,cam,stride,angle,bend,winding,inertia){
+  function pose(dt,t,cam,stride,angle,bend,winding,inertia,extra={}){
     const aspect=cam.aspect
     lens.aspect=aspect
     lens.fov=cam.fov
@@ -76,16 +76,33 @@ export function rodView(){
     const width=Math.min(1,aspect*.84)
     sway.update(dt,cam,1.18,inertia)
     const {posOff,rotOff}=sway
-    grip.position.set(.316*width+.014*stride,-.225+.007*Math.sin(2*t)+.018*Math.abs(stride),-.474).addScaledVector(posOff,.8)
-    grip.rotation.set(angle+.42*rotOff.x,.074*width+.45*rotOff.y,-.13+.02*stride+.6*rotOff.z,'YXZ')
-    bend+=.12*Math.abs(rotOff.y)-.24*rotOff.x
+    const tiltX=T.MathUtils.clamp(extra?.tiltX||0,-1,1)
+    const tiltY=T.MathUtils.clamp(extra?.tiltY||0,-1,1)
+    const shake=T.MathUtils.clamp(extra?.shake||0,0,1)
+    const vibX=shake>0?shake*(.0045*Math.sin(t*44)+.0022*Math.cos(t*71)):0
+    const vibY=shake>0?shake*(.0065*Math.cos(t*49)+.0025*Math.sin(t*63)):0
+    const liftY=tiltY*.048
+    grip.position.set(
+      .316*width+.014*stride+tiltX*.032+vibX*.3,
+      -.225+.007*Math.sin(2*t)+.018*Math.abs(stride)+liftY+vibY*.25,
+      -.474
+    ).addScaledVector(posOff,.8)
+    grip.rotation.set(
+      angle+.42*rotOff.x+tiltY*.26+vibY*.85,
+      .074*width+.45*rotOff.y-tiltX*.28+vibX*.75,
+      -.13+.02*stride+.6*rotOff.z-tiltX*.42,
+      'YXZ'
+    )
+    bend+=.12*Math.abs(rotOff.y)-.24*rotOff.x+shake*.09*Math.sin(t*37)
     if(winding)crank.rotation.x-=dt*14
     a.set(0,0,-.223)
     linePoints.setXYZ(0,-.023,-.113,-.28)
     linePoints.setXYZ(1,0,-.032,-.249)
     for(let i=0;i<pieces.length;i++){
       const u=(i+1)/pieces.length
-      tip.set(.013*Math.sin(u*Math.PI)+posOff.x*u*u,-bend*u*u*1.21,-.223-2.12*u+bend*u*u*.46)
+      const lat=tiltX*.18*u*u+vibX*u*u*3.6
+      const vertBend=(bend+vibY*2.4)*u*u
+      tip.set(.013*Math.sin(u*Math.PI)+posOff.x*u*u+lat,-vertBend*1.21,-.223-2.12*u+vertBend*.46)
       const seg=pieces[i]
       delta.subVectors(tip,a)
       seg.position.copy(a)

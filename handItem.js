@@ -1,6 +1,7 @@
 import * as T from 'three'
 import {kit,V} from './mesh.js'
 import {species,createFish} from './fish.js'
+import {BAKERY_PRODUCTS,buildBakeryItemMesh} from './bakery.js'
 import ship from './models/market-ship.json'
 
 const {damp,clamp}=T.MathUtils
@@ -62,6 +63,20 @@ export function buildProductMesh(code,forWorld=false){
   if(forWorld)m.geometry.center()
   else m.rotation.set(.1,-.38,.08)
   return m
+}
+
+function bakeryInHand(code){
+  const mesh=buildBakeryItemMesh(code,false)
+  if(!mesh)return null
+  // Rest the base on the palm, including layered desserts built from the bottom up.
+  const bounds=new T.Box3().setFromObject(mesh)
+  const size=bounds.getSize(new T.Vector3())
+  const scale=clamp(.22/Math.max(size.x,size.z),.88,1.18)
+  const flat=code==='simit'||code==='pide'
+  mesh.scale.multiplyScalar(scale)
+  mesh.rotation.set(flat?.43:code==='sutlac'?.14:.24,-.25,.06)
+  mesh.position.set(-.015,-.025-bounds.min.y*scale,-.018)
+  return mesh
 }
 
 function fishScale(type,weight){
@@ -176,11 +191,17 @@ export function createHandView(){
 
   const cache=new Map()
   const swayPhysics=createViewInertia()
-  let activeId=null,activeMesh=null
+  let activeId=null,activeMesh=null,clearAfterUse=false
   let equipBlend=0,useTime=0,charge=0,massFactor=1
 
   function setItem(item){
-    const id=typeof item==='string'?item:item?.id
+    let id=typeof item==='string'?item:item?.id
+    const bakery=id?.startsWith('bakery:')||item?.category==='bakery'
+    const code=bakery?(item.code||id?.slice(7)):null
+    if(bakery)id=Object.hasOwn(BAKERY_PRODUCTS,code)?'bakery:'+code:null
+    // The last bite clears the slot immediately. Finish its animation in the view.
+    clearAfterUse=!id&&useTime>0
+    if(clearAfterUse)return
     const weight=Number.isFinite(item?.weight)?item.weight:undefined
     if(id!==activeId){
       if(activeMesh)activeMesh.visible=false
@@ -189,7 +210,8 @@ export function createHandView(){
       equipBlend=useTime=charge=0
       swayPhysics.reset()
       if(!activeMesh){
-        if(id?.startsWith('grocery:'))activeMesh=buildProductMesh(id.slice(8))
+        if(id?.startsWith('bakery:'))activeMesh=bakeryInHand(code)
+        else if(id?.startsWith('grocery:'))activeMesh=buildProductMesh(id.slice(8))
         else if(id?.startsWith('fish:'))activeMesh=buildFishMesh(Number(id.slice(5)),weight)
         if(!activeMesh||(!activeMesh.isMesh&&!activeMesh.children.length)){
           activeMesh=null
@@ -202,7 +224,10 @@ export function createHandView(){
       activeMesh.visible=true
     }
     if(!activeMesh)return
-    if(id.startsWith('fish:')){
+    if(bakery){
+      const kg=weight>0?weight:BAKERY_PRODUCTS[code].weight
+      massFactor=clamp(kg*1.45,.85,1.35)
+    }else if(id.startsWith('fish:')){
       const type=species[Number(id.slice(5))]
       activeMesh.scale.setScalar(fishScale(type,weight))
       massFactor=clamp(.85+.32*Math.sqrt(Math.max(0,weight??1)),.85,1.9)
@@ -219,14 +244,15 @@ export function createHandView(){
   }
 
   function update(dt,t,cam,stride,visible,inertia){
+    const step=clamp(dt,0,.1)
+    if(useTime>0)useTime=Math.max(0,useTime-step)
+    if(clearAfterUse&&!useTime)setItem(null)
     holder.visible=!!(visible&&activeMesh)
     if(!holder.visible)return
-    const step=clamp(dt,0,.1)
     lens.aspect=cam.aspect
     lens.fov=cam.fov
     lens.updateProjectionMatrix()
     equipBlend=damp(equipBlend,1,13,step)
-    if(useTime>0)useTime=Math.max(0,useTime-step)
 
     const width=Math.min(1,cam.aspect*.85)
     const rise=(1-equipBlend)*-.26
